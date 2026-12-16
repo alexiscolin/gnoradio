@@ -46,7 +46,8 @@ func TicketInfo(id int) (Ticket, bool) {
 func EventCount() int  { return metaCount(meta(), mEvents) }
 func TicketCount() int { return metaCount(meta(), mTickets) }
 
-// Attended returns how many concerts a holder checked in at.
+// Attended returns how many tickets a holder checked in (check-ins, not
+// distinct concerts: two tickets of one concert count twice).
 func Attended(holder address) int { return text.Atoi(get(cAttended, holder.String())) }
 
 // PresentedAt is when the ticket's current holder last presented it at the

@@ -104,11 +104,11 @@ const HIDE = { track: "HideTrack", album: "HideAlbum", artist: "HideArtist", pla
 export type HideKind = keyof typeof HIDE;
 
 /** NOTHING_SENT: said of a refusal before the transaction reached a block (a check here, the wallet's simulation, the node's check). */
-export const NOTHING_SENT = "Nothing was sent.";
+const NOTHING_SENT = "Nothing was sent.";
 // A realm's sentence ends without a stop ("catalog: …"): one is added before the next sentence.
 const stop = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
 /** refusedInBlock says why a transaction was refused in its block, that its network fee was spent, and that what it carried stayed. */
-export const refusedInBlock = (e: Landed, send?: number): string =>
+const refusedInBlock = (e: Landed, send?: number): string =>
   `${stop(errorMessage(e, CHAIN_ID))} It reached the chain, so the network fee${e.fee > 0 ? ` (${gnot(e.fee)})` : ""} was paid; ${send ? `the ${gnot(send)} stayed in your wallet` : "nothing else left your wallet"}.`;
 
 const c = (pkg: Call["pkg"], func: string, args: readonly string[], send?: number): Call => ({ pkg, func, args, send });

@@ -6,7 +6,7 @@ import subprocess
 
 sh = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "start.sh")).read()
 fn = sh[sh.index("stop_devnet() {"):sh.index("\n}\n", sh.index("stop_devnet() {")) + 3]
-for comm, killed in (("/Users/x/.cache/gno-toolchains/mainnet-v1.8.1/gnodev", True), ("gnoland", True), ("node", False), ("", None)):
+for comm, killed in (("/home/x/.cache/gno-toolchains/mainnet-v1.8.1/gnodev", True), ("gnoland", True), ("node", False), ("", None)):
     # lsof, ps, kill and sleep stubbed: lsof names pid 42 (none when comm is ""), ps its command.
     stubs = ("lsof() { [ -n '%s' ] && echo 42; }\nps() { echo '%s'; }\nkill() { echo killed $1; }\nsleep() { :; }\n" % (comm, comm))
     r = subprocess.run(["sh", "-c", "set -eu\n%s%s\nstop_devnet\necho end" % (stubs, fn)], capture_output=True, text=True)

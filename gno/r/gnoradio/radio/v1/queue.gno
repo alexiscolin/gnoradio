@@ -202,7 +202,7 @@ func queue(cur realm, caller address, stationID, trackID int, curator, sponsored
 	}
 	if !curator {
 		if last := lastPickAt(t, caller, st.id); last > 0 && ts-last < queueCooldown {
-			panic("radio: you can queue one track per station per hour")
+			panic("radio: you can queue one track per station " + every(queueCooldown))
 		}
 		if at == 0 && ahead+dur > maxAheadAir {
 			panic("radio: this station is programmed two hours ahead, try again later")
@@ -448,4 +448,13 @@ func (st *station) move(k int, start int64) {
 // take need: a slot and a replay entry each, plus its curator top at full.
 func noteReserve(st *station, kept int) int {
 	return (maxKept-kept-1)*(plainSlot+pickW) + topMax - len(st.top)
+}
+
+// every says the pick cooldown as the queue message words it: "per hour" or
+// "every 30 minutes", from the constant rather than by hand.
+func every(sec int64) string {
+	if sec == 3600 {
+		return "per hour"
+	}
+	return "every " + strconv.Itoa(int(sec/60)) + " minutes"
 }

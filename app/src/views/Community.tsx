@@ -429,7 +429,7 @@ function GiveTicket({ ticket, me, actions, onGiven }: { readonly ticket: number;
 const doorURL = (ticket: number, holder: string) => location.origin + viewToPath({ k: "door", ticket, holder });
 
 /** FEE_DELAY: a new service fee waits 72 hours in public (tickets.SetServiceFee); the admin or the guardian can cancel it until then. */
-export const FEE_DELAY = "It takes over 72 hours after you set it; until then you or the guardian can cancel it.";
+const FEE_DELAY = "It takes over 72 hours after you set it; until then you or the guardian can cancel it.";
 
 // The Me sections, in page order, for the jump links under the actions.
 const ME_SECTIONS = ["My library", "My curator stats", "My playlists", ...(CONCERTS ? ["My tickets"] : []), "My support", "Make music"];

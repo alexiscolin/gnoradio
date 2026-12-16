@@ -52,6 +52,16 @@ describe("fees", () => {
   it("Present keeps the ~2x headroom over its 20.8M", () => {
     expect(gasFor("Present")).toBe(40_000_000);
   });
+  it("RefreshArtist covers its 50-track batch (radio z_gas_refreshartist50 filetests) with 1.5x headroom", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const gas = async (name: string) => Number(/\/\/ Gas:\n\/\/ (\d+)/.exec(
+      await readFile(`../gno/r/gnoradio/radio/v1/filetests/z_gas_${name}_filetest.gno`, "utf8"))?.[1]);
+    for (const k of ["5k", "20k"]) {
+      const batch = await gas(`refreshartist50_${k}`) - await gas(`hideartist_${k}`); // the hide is the baseline
+      expect(batch).toBeGreaterThan(100_000_000);
+      expect(1.5 * (batch + 20_000_000)).toBeLessThan(gasFor("RefreshArtist")); // +20M: what a chain adds (Refresh)
+    }
+  });
   it("read the price from auth/gasprice, the floor when the node cannot say", async () => {
     node(JSON.stringify({ gas: "1000", price: "7ugnot" }));
     expect(await gasPrice()).toEqual({ ugnot: 7, gas: 1000 });

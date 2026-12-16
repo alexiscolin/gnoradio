@@ -100,7 +100,28 @@ func banner() string {
 		out = "> [!NOTE] A new release takes over on " + date(at) + "\n> Its code is public until then: [see what changes](" +
 			strings.TrimPrefix(dataPath, runtime.ChainDomain()) + "$source&file=data.gno), `Writers()`.\n\n"
 	}
-	if to := jsonStr(js, "pendingOwner"); to == chain.PackageAddress(dataPath).String() {
+	out += handovers(js)
+	if url, at := AppURLNext(); at > 0 {
+		if url == "" {
+			url = "none"
+		}
+		out += "> [!NOTE] The app link changes on " + date(at) + "\n> to " + url + " (`AppURLNext()`).\n\n"
+	}
+	return out
+}
+
+// handovers words the owner change and the guardian replacement that
+// data.Writers() (js) announces. A data realm older than ownerAt,
+// ownerEndorsed and guardianVetoable (onyx's) times them otherwise: nothing
+// is said then, rather than a 1970 date or a wrong veto.
+func handovers(js string) string {
+	has := func(key string) bool { return strings.Contains(js, `"`+key+`":`) }
+	out := ""
+	to := jsonStr(js, "pendingOwner")
+	if !has("ownerAt") || !has("ownerEndorsed") {
+		to = "" // an older data realm: its owner offer is not timed
+	}
+	if to == chain.PackageAddress(dataPath).String() {
 		out += "> [!WARNING] GnoRadio's owner may renounce on " + date(jsonInt(js, "ownerAt")) +
 			"\n> Releases and pauses would then end for good; the guardian can veto it until then (`data.Writers()`).\n\n"
 	} else if to != "" {
@@ -111,19 +132,13 @@ func banner() string {
 		out += "> [!WARNING] GnoRadio's owner may change on " + date(jsonInt(js, "ownerAt")) + "\n> " + to +
 			" can take the owner role from then; " + veto + " (`data.Writers()`).\n\n"
 	}
-	if to := jsonStr(js, "nextGuardian"); to != "" {
+	if to := jsonStr(js, "nextGuardian"); to != "" && has("guardianVetoable") {
 		veto := "the guardian can veto it"
 		if !strings.Contains(js, `"guardianVetoable":true`) {
 			veto = "it cannot be vetoed"
 		}
 		out += "> [!WARNING] GnoRadio's guardian changes on " + date(jsonInt(js, "guardianAt")) + "\n> The owner named " + to +
 			"; " + veto + " (`data.Writers()`).\n\n"
-	}
-	if url, at := AppURLNext(); at > 0 {
-		if url == "" {
-			url = "none"
-		}
-		out += "> [!NOTE] The app link changes on " + date(at) + "\n> to " + url + " (`AppURLNext()`).\n\n"
 	}
 	return out
 }
@@ -1013,7 +1028,7 @@ func renderEvent(e tickets.Event) string {
 		}
 		b.WriteString("**[" + label + "](" + link.URL() + ")** · " + limit + "\n\n")
 		b.WriteString("Your ticket is an NFT drawn on-chain, in your name. 100% of the ticket price goes to the artist. " +
-			"You can gift it; there is no resale market. At the door the artist checks it in and it becomes an \"I was there\" keepsake.\n")
+			"You can gift it; there is no resale market. At the door the artist or door staff check it in after you present it, and it becomes an \"I was there\" keepsake.\n")
 		if e.Price > 0 {
 			b.WriteString("\n> [!NOTE] Refunds\n> The price is paid to the artist at once; GnoRadio holds nothing and cannot refund it. " +
 				"If the concert is cancelled, only the artist can refund you: buy only from an artist you trust.\n")
@@ -1090,7 +1105,7 @@ func renderListener(addr address, pg int) string {
 	}
 	likes, follows, tipped, lists := catalog.UserStats(addr)
 	b.WriteString("♥ " + plural(likes, "like") + " · " + plural(follows, "follow") + " · ◈ " + text.GNOT(tipped) + " given · " +
-		plural(tickets.Attended(addr), "concert") + " attended\n\n")
+		plural(tickets.Attended(addr), "check-in") + "\n\n")
 	if c := radio.CuratorOf(addr); c.Picks > 0 {
 		b.WriteString("**Curator:** " + plural(c.Picks, "pick") + " · " + plural(c.Tips, "tip") + " received on air · earned " + text.GNOT(c.Earned))
 		if c.Promo > 0 {

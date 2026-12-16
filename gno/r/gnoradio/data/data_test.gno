@@ -439,10 +439,10 @@ func TestLimits(cur realm, t *testing.T) {
 	for _, bad := range []string{"catalog/", "catalog/Meta", "catalog/a-b", "catalog/a/b", "catalog/" + strings.Repeat("x", 25)} {
 		uassert.AbortsContains(t, cur, "collection", func() { Make(cross(cur), bad) })
 	}
-	for i := 1; i < maxColls; i++ {
+	for i := 1; i < 64; i++ { // catalog/meta is the first
 		Make(cross(cur), "catalog/c"+store.Pad(i))
 	}
-	uassert.AbortsContains(t, cur, "32 collections per role", func() { Make(cross(cur), "catalog/one_more") })
+	uassert.AbortsContains(t, cur, "64 collections per role", func() { Make(cross(cur), "catalog/one_more") })
 
 	uassert.PanicsWithMessage(t, cur, "data: a page is 1 to 100 rows", func() { Page("catalog/meta", "", "", 0, false) })
 	uassert.PanicsWithMessage(t, cur, "data: a page is 1 to 100 rows", func() { PageAt("catalog/meta", 0, 101, true) })

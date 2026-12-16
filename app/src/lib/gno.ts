@@ -66,7 +66,7 @@ export class Landed extends Error {
 }
 
 /** txFee reads the network fee a transaction paid (its gas_fee, ugnot) from the node; 0 when it cannot. */
-export async function txFee(hash: string): Promise<number> {
+async function txFee(hash: string): Promise<number> {
   try {
     const hex = /^[0-9a-f]{64}$/i.test(hash) ? hash : Array.from(atob(hash), (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
     const res = await fetch(`${RPC}/tx?hash=0x${hex}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });

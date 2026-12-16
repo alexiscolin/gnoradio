@@ -39,3 +39,25 @@ func TestPastEventsAndRefresh(cur realm, t *testing.T) {
 	_, total = PastEvents(0, 100)
 	uassert.Equal(t, before+3, total)
 }
+
+// A past concert hidden then restored by a moderator is back in PastEvents
+// at once, without a RefreshArtistPast.
+func TestRestoredPastConcertIsPast(cur realm, t *testing.T) {
+	w, _ := artist(cur, "Restored Past Artist")
+	testing.SetRealm(testing.NewUserRealm(w))
+	id := CreateEvent(cross(cur), "Restored", "Club", "", inHours(1), "0", 5)
+	testing.SkipHeights(2 * 720) // the concert is over
+	_, before := PastEvents(0, 100)
+	testing.SetRealm(testing.NewUserRealm(boss))
+	HideEvent(cross(cur), id, true, "test hide")
+	_, total := PastEvents(0, 100)
+	uassert.Equal(t, before-1, total)
+	HideEvent(cross(cur), id, false, "")
+	got, total := PastEvents(0, 100)
+	uassert.Equal(t, before, total)
+	back := false
+	for _, g := range got {
+		back = back || g == id
+	}
+	uassert.True(t, back)
+}

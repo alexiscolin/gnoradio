@@ -7,6 +7,9 @@ import { WALLET, keyPair, post, str, verifies } from "./testing";
 import { serverChainId } from "../src/lib/network";
 import { REALMS } from "../src/lib/realms";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 const chain = vi.hoisted(() => ({ calls: [] as string[], artist: {}, track: { audio: "audius:T1" }, fail: "" }));
 // The chain, through netlify/'s one read client (cards.qevalRaw). ClaimMessage answers as the realm does.
 vi.mock("./cards", async (orig) => {

@@ -58,10 +58,21 @@ export const isNetwork = (v: string | undefined): v is Network => v === "dev" ||
  */
 export const releaseDelayHours = (network: Network): number => (network === "onyx" ? 72 : 12);
 
-/** serverRPC is the RPC netlify/ reads: the site's VITE_WALLET_RPC, else its network's (onyx when unset). */
+/**
+ * serverNetwork is the site's VITE_NETWORK as netlify/ reads it at run time. Unset or unknown, it throws, as a
+ * production build does (vite.config.ts): a mainnet site whose variable is scoped to Builds only would
+ * otherwise read and certify for onyx. Set VITE_NETWORK for Builds AND Functions (docs/DEPLOY.md).
+ */
+export const serverNetwork = (): Network => {
+  const n = runtimeEnv("VITE_NETWORK");
+  if (!isNetwork(n)) throw new Error(`VITE_NETWORK must be dev, onyx or mainnet in the functions too (Netlify scope: Builds and Functions), got "${n ?? ""}"`);
+  return n;
+};
+
+/** serverRPC is the RPC netlify/ reads: the site's VITE_WALLET_RPC, else its network's. */
 export const serverRPC = (): string =>
-  endpoints({ VITE_NETWORK: runtimeEnv("VITE_NETWORK"), VITE_WALLET_RPC: runtimeEnv("VITE_WALLET_RPC") }, "onyx").walletRpc;
+  endpoints({ VITE_WALLET_RPC: runtimeEnv("VITE_WALLET_RPC") }, serverNetwork()).walletRpc;
 
 /** serverChainId is the chain netlify/ certifies for: the site's VITE_CHAIN_ID, else its network's. */
 export const serverChainId = (): string =>
-  endpoints({ VITE_NETWORK: runtimeEnv("VITE_NETWORK"), VITE_CHAIN_ID: runtimeEnv("VITE_CHAIN_ID") }, "onyx").chainId;
+  endpoints({ VITE_CHAIN_ID: runtimeEnv("VITE_CHAIN_ID") }, serverNetwork()).chainId;

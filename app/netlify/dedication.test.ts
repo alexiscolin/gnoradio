@@ -6,6 +6,9 @@ import { REALMS, SAFE } from "../src/lib/realms";
 import { WALLET, keyPair, post, str, verifies } from "./testing";
 import { certificate } from "./bot";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 // The chain: every evaluateExpression goes through chain.eval, set per test.
 type Eval = (pkg: string, expr: string) => string;
 const chain = vi.hoisted((): { calls: [string, string][]; eval: Eval } => ({ calls: [], eval: () => "" }));

@@ -108,3 +108,10 @@ func programmedAhead(stationID int) int64 {
 	}
 	return ahead
 }
+
+// The cooldown message follows queueCooldown, whatever the line sets it to.
+func TestCooldownMessage(t *testing.T) {
+	uassert.Equal(t, "every 30 minutes", every(1800))
+	uassert.Equal(t, "per hour", every(3600))
+	uassert.Equal(t, "every 90 minutes", every(5400))
+}

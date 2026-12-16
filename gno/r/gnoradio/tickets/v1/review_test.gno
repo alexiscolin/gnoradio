@@ -269,7 +269,7 @@ func TestConcertCap(cur realm, t *testing.T) {
 }
 
 // Restoring a concert puts it back in Upcoming only while it is visible,
-// not cancelled and still to come.
+// not cancelled and still to come (a past one goes back to PastEvents only).
 func TestHideEventRestoreChecks(cur realm, t *testing.T) {
 	w, aid := artist(cur, "Restore Artist")
 	listed := func(id int) bool {

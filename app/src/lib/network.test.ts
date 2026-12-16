@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { concertsOn, endpoints, isNetwork, releaseDelayHours } from "./network";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { concertsOn, endpoints, isNetwork, releaseDelayHours, serverChainId, serverRPC } from "./network";
 
 describe("endpoints", () => {
   it("presets each network", () => {
@@ -36,5 +36,23 @@ describe("endpoints", () => {
   it("names only the three presets as networks (a production build refuses the rest)", () => {
     for (const n of ["dev", "onyx", "mainnet"]) expect(isNetwork(n)).toBe(true);
     for (const n of [undefined, "", "gnoland1", "Mainnet"]) expect(isNetwork(n)).toBe(false);
+  });
+});
+
+describe("netlify/'s network", () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it("throws when VITE_NETWORK is unset or unknown at run time, never falls back to onyx", () => {
+    for (const v of ["", "gnoland1"]) {
+      vi.stubEnv("VITE_NETWORK", v);
+      expect(() => serverRPC()).toThrow(/VITE_NETWORK/);
+      expect(() => serverChainId()).toThrow(/Builds and Functions/);
+    }
+  });
+  it("follows VITE_NETWORK, and VITE_WALLET_RPC / VITE_CHAIN_ID over it", () => {
+    vi.stubEnv("VITE_NETWORK", "mainnet");
+    expect([serverRPC(), serverChainId()]).toEqual(["https://rpc.gno.land:443", "gnoland-1"]);
+    vi.stubEnv("VITE_WALLET_RPC", "https://rpc.example");
+    vi.stubEnv("VITE_CHAIN_ID", "test-1");
+    expect([serverRPC(), serverChainId()]).toEqual(["https://rpc.example", "test-1"]);
   });
 });

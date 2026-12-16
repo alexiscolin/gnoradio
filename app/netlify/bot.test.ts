@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readBody, refuse, signCertificate } from "./bot";
 import { keyPair, verifies } from "./testing";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 let n = 0;
 const req = (init: { method?: string; origin?: string; length?: number; ip?: string } = {}) => {
   const headers = new Headers({ "x-nf-client-connection-ip": init.ip ?? `10.0.0.${String(++n)}` });
