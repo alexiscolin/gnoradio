@@ -2,10 +2,10 @@ import { track } from "../lib/analytics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forgetName, nameReg } from "../lib/names";
 import { arr, num } from "../lib/guard";
-import { type Call, REALMS, call, explorerURL, gnoAddress, hasAdena, isCancel, qeval, qjson } from "../lib/gno";
+import { CHAIN_ID, CONCERTS, type Call, Landed, REALMS, call, explorerURL, gnoAddress, hasAdena, isCancel, qeval, qjson } from "../lib/gno";
 import { inSession, sessionCall, usableSession } from "../lib/session";
-import { isFees } from "../lib/schemas";
-import { errorMessage } from "../lib/format";
+import { isFees, isTickets } from "../lib/schemas";
+import { errorMessage, gnot, unclear } from "../lib/format";
 import { type TrackDraft, type TrackEdit, formatSplits } from "../lib/rules";
 import { dedicationCertificate } from "../lib/moderation";
 import { gnokeyAddress } from "../lib/gnokey";
@@ -27,22 +27,35 @@ export interface Toast {
  * is returned if the data is later freed (e.g. Unlike).
  */
 export const DEPOSIT: Readonly<Record<string, number>> = {
-  Like: 0.1,
-  Follow: 0.05,
+  // A wallet's first like and first follow write its records: measured on a v1.8.1 devnet with this
+  // round's realms (2026-12-16, real txs and catalog filetests): a first like 984-1,469 B, a later one
+  // 69 B; a first follow 951-993 B, a later one 15 B. Rounded up.
+  Like: 0.01,
+  "First like": 0.15,
+  Follow: 0.01,
+  "First follow": 0.1,
   Pick: 0.07,
   // a listener's first pick also creates their curator record (0.22 measured on the v1 devnet)
   "First pick": 0.25,
   "Free pick": 0.15,
   "Fund promo": 0.55,
-  Ticket: 0.4, // a listener's first ticket; the next ones less
+  // A ticket: 0.25, or 0.5 for a wallet's first (concerts.ts ticketQuote, shown before the button).
   Tip: 0.15,
-  "Support GnoRadio": 0.15,
+  // Support: 1,930 B for the first one on the chain, 1,014 B for a wallet's first, 512 B after (same measure).
+  "Support GnoRadio": 0.11,
+  "First support": 0.2,
   "Register artist": 0.15,
   "Publish track": 0.1, // 730 B with its stations, 1,212 B every 16th (a new homes key): radio z_gas_publish filetests
   "Publish playlist": 0.06,
   Report: 0.05,
   "Turn on tips": 0.05,
 };
+
+/**
+ * MAX_DEPOSIT (GNOT) caps what these calls may lock (MsgCall max_deposit), each above the most it
+ * was measured to lock (DEPOSIT's firsts): never more than the toast said, give or take the headroom.
+ */
+export const MAX_DEPOSIT: Readonly<Record<string, number>> = { Like: 0.17, Follow: 0.12, "Support GnoRadio": 0.22 };
 
 /** PICK_FEE is a pick's network fee, in GNOT. */
 export const PICK_FEE = 0.08;
@@ -64,11 +77,42 @@ async function allPages(page: (offset: number) => Promise<number[]>): Promise<nu
   return out;
 }
 
+/** SETTLE_S: how long an unclear transaction is watched for on the chain (several blocks: mainnet makes one every ~3.5 s). */
+const SETTLE_S = 30;
+
+/**
+ * settle re-reads mark every 5 s for SETTLE_S: true once it grew past before (the transaction landed),
+ * false if it never did, undefined if the chain never answered.
+ */
+async function settle(mark: () => Promise<number>, before: number): Promise<boolean | undefined> {
+  let read = false;
+  for (let waited = 0; ; waited += 5) {
+    try {
+      if (await mark() > before) return true;
+      read = true;
+    } catch { /* the RPC is down: try again */ }
+    if (waited >= SETTLE_S) return read ? false : undefined;
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+}
+
+/** UNCONFIRMED: a purchase whose reply was lost and the chain cannot be read either (Buy stays disabled). */
+export const UNCONFIRMED = "We could not confirm your purchase: the chain cannot be read now. Check My tickets before buying again.";
+
 /** The admin's hide function for each kind of content; hiding takes a public reason. */
 const HIDE = { track: "HideTrack", album: "HideAlbum", artist: "HideArtist", playlist: "HidePlaylist" } as const;
 export type HideKind = keyof typeof HIDE;
 
+/** NOTHING_SENT: said of a refusal before the transaction reached a block (a check here, the wallet's simulation, the node's check). */
+export const NOTHING_SENT = "Nothing was sent.";
+// A realm's sentence ends without a stop ("catalog: …"): one is added before the next sentence.
+const stop = (s: string): string => (/[.!?]$/.test(s) ? s : `${s}.`);
+/** refusedInBlock says why a transaction was refused in its block, that its network fee was spent, and that what it carried stayed. */
+export const refusedInBlock = (e: Landed, send?: number): string =>
+  `${stop(errorMessage(e, CHAIN_ID))} It reached the chain, so the network fee${e.fee > 0 ? ` (${gnot(e.fee)})` : ""} was paid; ${send ? `the ${gnot(send)} stayed in your wallet` : "nothing else left your wallet"}.`;
+
 const c = (pkg: Call["pkg"], func: string, args: readonly string[], send?: number): Call => ({ pkg, func, args, send });
+const off = (): void => undefined;
 
 export function useActions(onDone: (c?: Call) => void) {
   const [toast, setToastState] = useState<Toast | null>(null);
@@ -109,8 +153,18 @@ export function useActions(onDone: (c?: Call) => void) {
   const closeGnokey = useCallback(() => { setGnokey(null); onDone(gnokey?.call); }, [onDone, gnokey]);
   // One transaction at a time: a double tap must not open two Adena prompts (or pay twice).
   const busy = useRef(false);
+  // An action the chain could not confirm either way (a purchase: key → a re-read). Its button stays disabled
+  // until the chain answers: a lost reply must never lead to paying twice.
+  const [unconfirmed, setUnconfirmed] = useState<Readonly<Record<string, () => void>>>({});
+  const unsure = useRef(unconfirmed);
+  unsure.current = unconfirmed;
   const run = useCallback(
-    async (label: string, make: (address: string) => Call | Promise<Call>, opts: { readonly deposit?: number; readonly key?: string; readonly after?: (address: string) => void } = {}) => {
+    async (label: string, make: (address: string) => Call | Promise<Call>, opts: {
+      readonly deposit?: number | undefined; readonly key?: string; readonly after?: (address: string) => void;
+      // mark reads a chain value that grows once this action lands (the newest ticket id held): after an
+      // unclear failure it is re-read before the action can be retried, so a retry never pays twice.
+      readonly mark?: (address: string) => Promise<number>;
+    } = {}) => {
       if (signer !== "gnokey" && !hasAdena()) {
         track("wallet_needed", { label });
         ask(); // no wallet here: say what is needed, never a terminal command unasked
@@ -121,7 +175,11 @@ export function useActions(onDone: (c?: Call) => void) {
         try {
           setGnokey({ label, call: await make(isAddress(gnokeyAddress()) ? gnokeyAddress() : me) });
           track("action", { label, stage: "sent", via: "gnokey" });
-        } catch (e) { setToast(errorMessage(e)); }
+        } catch (e) { setToast(errorMessage(e, CHAIN_ID)); }
+        return;
+      }
+      if (opts.key !== undefined && opts.key in unsure.current) {
+        setToast(UNCONFIRMED);
         return;
       }
       if (busy.current) {
@@ -131,9 +189,17 @@ export function useActions(onDone: (c?: Call) => void) {
       busy.current = true;
       setPending(opts.key ?? label);
       let via: "adena" | "session" = "adena";
+      const { mark } = opts;
+      let address = "";
+      let c: Call | undefined;
+      let before = 0;
+      let sent = false;
       try {
-        const address = await ensure();
-        const c = await make(address);
+        address = await ensure();
+        c = await make(address);
+        const cap = MAX_DEPOSIT[label];
+        if (cap !== undefined) c = { ...c, maxDeposit: Math.round(cap * 1e6) };
+        if (mark) before = await mark(address);
         // A no-send call to catalog or radio goes through the session when one is on (never for a GnoRadio role): no prompt.
         const quick = inSession(c) && await usableSession(address);
         const deposit = opts.deposit ?? DEPOSIT[label];
@@ -141,6 +207,7 @@ export function useActions(onDone: (c?: Call) => void) {
         setToastState({ text: quick ? `${label}…${lock}` : `${label}… confirm in Adena${lock}`, pending: true });
         via = quick ? "session" : "adena";
         track("action", { label, stage: "sent", via });
+        sent = true;
         const tx = quick ? await sessionCall(address, c) : await call(address, c);
         track("action", { label, stage: "ok", via });
         opts.after?.(address);
@@ -149,7 +216,35 @@ export function useActions(onDone: (c?: Call) => void) {
       } catch (e) {
         track("action", { label, stage: isCancel(e) ? "cancelled" : "failed", via });
         if (isCancel(e)) setToast("Cancelled");
-        else setToast(errorMessage(e));
+        else if (e instanceof Landed) setToast(refusedInBlock(e, c?.send));
+        else if (!sent || !unclear(e)) setToast(`${stop(errorMessage(e, CHAIN_ID))} ${NOTHING_SENT}`);
+        else if (!mark) setToast(`${label}: no answer from the network. It may have gone through: check before trying again.`);
+        else {
+          // Still busy (the button stays disabled) until the chain says whether it landed.
+          setToastState({ text: `${label}: no answer from the network. It may have gone through: checking the chain…`, pending: true });
+          const landed = await settle(() => mark(address), before);
+          if (landed) {
+            opts.after?.(address);
+            setToast(`${label} · it went through`);
+            onDone(c);
+          } else if (landed === false) setToast(`${label}: not on the chain after ${String(SETTLE_S)} s, so it probably did not go through. Check before trying again.`);
+          else {
+            // The chain cannot be read either: the action stays blocked (unconfirmed[key]) until a re-read answers.
+            const key = opts.key ?? label, made = c;
+            const recheck = () => {
+              mark(address).then((n) => {
+                setUnconfirmed((u) => Object.fromEntries(Object.entries(u).filter(([k]) => k !== key)));
+                if (n > before) {
+                  opts.after?.(address);
+                  setToast(`${label} · it went through`);
+                  onDone(made);
+                } else setToast(`${label}: not on the chain, so it did not go through. You can try again.`);
+              }, () => { setToast(UNCONFIRMED); });
+            };
+            setUnconfirmed((u) => ({ ...u, [key]: recheck }));
+            setToast(UNCONFIRMED);
+          }
+        }
       } finally {
         busy.current = false;
         setPending("");
@@ -163,11 +258,11 @@ export function useActions(onDone: (c?: Call) => void) {
   const api = useMemo(() => ({
     // listeners
     like: (t: Track) =>
-      void run("Like", () => c(REALMS.catalog, "Like", [id(t.id)]), { key: `like:${id(t.id)}`, after: () => { setLiked((x) => new Set([...x, t.id])); } }),
+      void run("Like", () => c(REALMS.catalog, "Like", [id(t.id)]), { key: `like:${id(t.id)}`, deposit: DEPOSIT[liked.size === 0 ? "First like" : "Like"], after: () => { setLiked((x) => new Set([...x, t.id])); } }),
     unlike: (t: Track) =>
       void run("Unlike", () => c(REALMS.catalog, "Unlike", [id(t.id)]), { key: `like:${id(t.id)}`, after: () => { setLiked((x) => new Set([...x].filter((v) => v !== t.id))); } }),
     follow: (artist: number) =>
-      void run("Follow", () => c(REALMS.catalog, "Follow", [id(artist)]), { key: `follow:${id(artist)}`, after: () => { setFollowing((x) => new Set([...x, artist])); } }),
+      void run("Follow", () => c(REALMS.catalog, "Follow", [id(artist)]), { key: `follow:${id(artist)}`, deposit: DEPOSIT[following.size === 0 ? "First follow" : "Follow"], after: () => { setFollowing((x) => new Set([...x, artist])); } }),
     unfollow: (artist: number) =>
       void run("Unfollow", () => c(REALMS.catalog, "Unfollow", [id(artist)]), { key: `follow:${id(artist)}`, after: () => { setFollowing((x) => new Set([...x].filter((v) => v !== artist))); } }),
     // On the radio, or from a shared link, the tip goes through radio.TipOnAir: the radio
@@ -177,7 +272,9 @@ export function useActions(onDone: (c?: Call) => void) {
         ? c(REALMS.catalog, "TipWithSupport", [id(t.id), id(supportPct)], totalUgnot)
         : c(REALMS.radio, "TipOnAir", [id(station ?? 0), id(t.id), id(supportPct), ref], totalUgnot)),
     setPromo: (pct: number) => void run("Promo share", () => c(REALMS.catalog, "SetPromoShare", [id(pct)])),
-    support: (ugnot: number) => void run("Support GnoRadio", () => c(REALMS.catalog, "SupportGnoRadio", [], ugnot)),
+    // firstEver: nobody supported yet (SupportInfo.supporters 0): that one writes the most.
+    support: (ugnot: number, firstEver = false) =>
+      void run("Support GnoRadio", () => c(REALMS.catalog, "SupportGnoRadio", [], ugnot), { deposit: DEPOSIT[firstEver ? "First support" : "Support GnoRadio"] }),
     // at > 0 books the pick for that unix time (radio QueueAt and its variants), 0 airs it as soon as possible.
     queue: (t: Track, station: number, note = "", sponsored = false, at = 0) =>
       void run(sponsored ? "Free pick" : "Pick", async (author: string) => {
@@ -197,21 +294,27 @@ export function useActions(onDone: (c?: Call) => void) {
     // The budget sits in the data realm's vault, account "catalog/<8-digit artist id>" (catalog sponsor.gno acct).
     withdrawPromo: (artist: number) => void run("Withdraw promo", () => c(REALMS.data, "VaultWithdraw", [`catalog/${id(artist).padStart(8, "0")}`])),
     reportNote: (station: number, start: number, after: () => void) => void run("Report", () => c(REALMS.radio, "ReportNote", [id(station), id(start)]), { after }),
-    buyTicket: (e: ConcertEvent) =>
+    // Concerts off (a mainnet build, lib/network.ts): the ticket actions do nothing and their code is left out.
+    buyTicket: !CONCERTS ? off : (e: ConcertEvent) =>
       void run("Ticket", async () => {
-        // The realm wants exactly price + the current fee: re-read the fee, never trust a cached one.
+        // The realm wants exactly price + the current fee: re-read it, and never pay more than the button said.
         const fee = e.price > 0 ? (await qjson(REALMS.tickets, "FeesJSON()", isFees)).serviceFee : 0;
+        if (e.price > 0 && fee !== (e.fee ?? 0)) throw new Error(`The service fee just changed: a ticket now costs ${gnot(e.price + fee)} (${gnot(e.price)} + ${gnot(fee)} fee). Reload the page to buy at that price.`);
         return c(REALMS.tickets, "BuyTicket", [id(e.id)], e.price > 0 ? e.price + fee : 0);
+      }, {
+        key: `buy:${id(e.id)}`,
+        // the newest ticket of this concert the wallet holds (TicketsOfJSON lists newest first)
+        mark: async (address) => Math.max(0, ...(await qjson(REALMS.tickets, `TicketsOfJSON(${gnoAddress(address)})`, isTickets)).filter((tk) => tk.event === e.id).map((tk) => tk.id)),
       }),
     // The artist cancels their own concert (tickets.CancelEvent): sales stop, refunds are the artist's to make.
-    cancelEvent: (e: ConcertEvent) => void run("Cancel concert", () => c(REALMS.tickets, "CancelEvent", [id(e.id)]), { key: `cancel:${id(e.id)}` }),
+    cancelEvent: !CONCERTS ? off : (e: ConcertEvent) => void run("Cancel concert", () => c(REALMS.tickets, "CancelEvent", [id(e.id)]), { key: `cancel:${id(e.id)}` }),
     // The holder gives a ticket to another wallet (tickets.TransferTicket); a checked-in ticket cannot be given.
-    giveTicket: (ticket: number, to: string, after: () => void) =>
+    giveTicket: !CONCERTS ? off : (ticket: number, to: string, after: () => void) =>
       void run("Give ticket", () => c(REALMS.tickets, "TransferTicket", [to.trim(), id(ticket)]), { key: `give:${id(ticket)}`, after }),
-    checkIn: (ticket: number, code: string, after: () => void) => void run("Check in", () => c(REALMS.tickets, "CheckIn", [id(ticket), code]), { after }),
+    checkIn: !CONCERTS ? off : (ticket: number, code: string, after: () => void) => void run("Check in", () => c(REALMS.tickets, "CheckIn", [id(ticket), code]), { after }),
     // The holder proves, at the door, that they hold the wallet, with the code the door showed them:
     // CheckIn needs it from the last 10 minutes, with the same code.
-    present: (ticket: number, code: string, after: () => void) => void run("Show at the door", () => c(REALMS.tickets, "Present", [id(ticket), code]), { key: `present:${id(ticket)}`, after }),
+    present: !CONCERTS ? off : (ticket: number, code: string, after: () => void) => void run("Show at the door", () => c(REALMS.tickets, "Present", [id(ticket), code]), { key: `present:${id(ticket)}`, after }),
     // a gno.land name (r/sys/users), registered through the chain's registrar; no fee on onyx or mainnet
     registerName: (name: string) =>
       void run("Register name", async () => {
@@ -239,13 +342,13 @@ export function useActions(onDone: (c?: Call) => void) {
         ]), { key: `edit:${id(t.id)}`, after }),
     updatePlaylist: (playlist: number, title: string, ids: readonly number[], after: () => void) =>
       void run("Update playlist", () => c(REALMS.catalog, "UpdatePlaylist", [id(playlist), title.trim(), ids.join(",")]), { key: `playlist:${id(playlist)}`, after }),
-    // An artist hides or shows again their own track or album (catalog.HideOwn); what the moderator hid stays hidden.
-    // A track's station slots then follow (radio.Refresh, a second signature): silent once hidden, back once shown.
+    // An artist hides or shows again their own track or album; what the moderator hid stays hidden. A track goes
+    // through radio.HideOwnTrack, which updates its station slots in the same transaction (one signature, no silent
+    // slot left behind); an album through catalog.HideOwn.
     hideOwn: (kind: "track" | "album", target: number, hidden: boolean) =>
-      void run(`${hidden ? "Hide" : "Show"} ${kind}`, () => c(REALMS.catalog, "HideOwn", [kind, id(target), String(hidden)]), {
-        key: `hide:${kind}:${id(target)}`,
-        ...(kind === "track" ? { after: () => { window.setTimeout(() => { void run("Refresh stations", () => c(REALMS.radio, "Refresh", [id(target)])); }, 0); } } : {}),
-      }),
+      void run(`${hidden ? "Hide" : "Show"} ${kind}`, () => kind === "track"
+        ? c(REALMS.radio, "HideOwnTrack", [id(target), String(hidden)])
+        : c(REALMS.catalog, "HideOwn", [kind, id(target), String(hidden)]), { key: `hide:${kind}:${id(target)}` }),
     publishPlaylist: (title: string, ids: readonly number[]) =>
       void run("Publish playlist", () => c(REALMS.catalog, "PublishPlaylist", [title.trim(), ids.join(",")]), { deposit: playlistDeposit(ids.length) }),
     report: (kind: "track" | "album" | "artist" | "playlist", target: number, reason: string) =>
@@ -268,9 +371,9 @@ export function useActions(onDone: (c?: Call) => void) {
     hide: (kind: HideKind, target: number, hidden: boolean, reason: string) =>
       void run(`${hidden ? "Hide" : "Restore"} ${kind}`, () => c(REALMS.catalog, HIDE[kind], [id(target), String(hidden), hidden ? reason.trim() : ""])),
     setGoal: (ugnot: number) => void run("Monthly goal", () => c(REALMS.catalog, "SetMonthlyGoal", [id(ugnot)])),
-    setFee: (ugnot: number) => void run("Ticket fee", () => c(REALMS.tickets, "SetServiceFee", [id(ugnot)])),
-  }), [run]);
-  return useMemo(() => ({ ...api, say: setToast, wallet, toast, pending, liked, following, gnokey, closeGnokey }), [api, setToast, wallet, toast, pending, liked, following, gnokey, closeGnokey]);
+    setFee: !CONCERTS ? off : (ugnot: number) => void run("Ticket fee", () => c(REALMS.tickets, "SetServiceFee", [id(ugnot)])),
+  }), [run, liked.size, following.size]);
+  return useMemo(() => ({ ...api, say: setToast, wallet, toast, pending, unconfirmed, liked, following, gnokey, closeGnokey }), [api, setToast, wallet, toast, pending, unconfirmed, liked, following, gnokey, closeGnokey]);
 }
 
 export type Actions = ReturnType<typeof useActions>;

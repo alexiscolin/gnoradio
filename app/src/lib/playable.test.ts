@@ -2,7 +2,8 @@ import { act, cleanup, render, renderHook, screen } from "@testing-library/react
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PlayButton } from "../components/PlayButton";
-import { PROBE_MS, UNAVAILABLE, check, isDead, markDead, probe, resetPlayable, status, usePlayable } from "./playable";
+import { PROBE_MS, UNAVAILABLE, check, holdProbes, isDead, markDead, probe, resetPlayable, status, usePlayable } from "./playable";
+import { setStream } from "./safe";
 
 // A fake <audio>: each URL answers as the test says, after a tick.
 let answer: (url: string) => "meta" | "error" | "hang" = () => "meta";
@@ -106,5 +107,33 @@ describe("PlayButton", () => {
     markDead(5);
     render(createElement(PlayButton, { tracks: [https(5), https(6)], onClick: () => undefined }));
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Play" }).disabled).toBe(false);
+  });
+});
+
+describe("probes never compete with the player", () => {
+  it("never probe an Audius or Jamendo pointer (the platform's meta says it streams), nor call one without its meta dead", async () => {
+    const tried: string[] = [];
+    answer = (u) => { tried.push(u); return "meta"; };
+    const jam = { id: 1, audio: "jamendo:77" };
+    const aud = { id: 2, audio: "audius:Ab1" };
+    expect(status(jam)).toBeUndefined(); // no meta yet (/api/meta down): unknown, not "Audio unavailable"
+    expect(isDead(jam)).toBe(false);
+    setStream("jamendo:77", "https://prod-1.storage.jamendo.com/?trackid=77");
+    check(jam);
+    check(aud);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(tried).toEqual([]); // no download of the files the player is about to play
+    setStream("jamendo:77");
+  });
+  it("start no probe while the player loads a track, and go on once it plays", async () => {
+    const tried: string[] = [];
+    answer = (u) => { tried.push(u); return "meta"; };
+    holdProbes(true);
+    for (let i = 1; i <= 5; i++) check(https(i));
+    await new Promise((r) => setTimeout(r, 5));
+    expect(tried).toEqual([]);
+    holdProbes(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(tried).toHaveLength(5);
   });
 });

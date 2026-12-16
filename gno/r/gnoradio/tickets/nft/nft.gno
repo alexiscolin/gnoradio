@@ -8,9 +8,9 @@
 // the ticket of a holder who signs nothing. That is the whole guarantee. The
 // signature proves the holder sent some transaction through the tickets
 // writer, not that they asked for this move: a malicious tickets release (it
-// takes over only after the data realm's public 72 h window, which the
-// guardian can cancel) could move every ticket of a holder who then signs any
-// call to it. This realm cannot see further up the call stack. Anyone reads.
+// takes over only after the data realm's public 12 h window, data.DELAY,
+// which the guardian can cancel) could move every ticket of a holder who then
+// signs any call to it. This realm cannot see further up the call stack. Anyone reads.
 //
 // A ticket's metadata and artwork are drawn on the fly from the tickets data
 // (art.gno), whose record layout below is frozen for that reason.
@@ -128,6 +128,14 @@ func Transfer(cur realm, from, to address, id int) {
 	}
 }
 
+// TransferFrom is the GRC721 transfer wallets call (Adena's Send). A ticket
+// moves only through the tickets rules (no gift of a checked-in ticket, the
+// holder's ticket list, the door's state), which this permanent realm cannot
+// call, so it always refuses and names the GnoRadio gift instead.
+func TransferFrom(cur realm, from, to address, tokenID string) {
+	panic("nft: GnoRadio tickets are given with " + data.Writer("tickets") + ".TransferTicket (the GnoRadio app's Give)")
+}
+
 // ---- GRC721 reads ----
 
 func Name() string       { return token.GetName() }
@@ -160,7 +168,7 @@ func Holder(id int) address {
 
 // Render shows the collection.
 func Render(_ string) string {
-	return token.RenderHome() + "\nGnoRadio concert tickets. Each one is drawn on-chain: `TokenURI(id)`. Only `" +
+	return token.RenderHome() + "\nGnoRadio concert tickets. Each one is drawn on-chain: `TokenURI(id)` (the image), `TokenMetadata(id)` (JSON). Only `" +
 		data.Writer("tickets") + "` mints and transfers them.\n"
 }
 

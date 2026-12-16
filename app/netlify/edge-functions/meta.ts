@@ -18,16 +18,18 @@ export default async (req: Request, context: { next: () => Promise<Response> }):
   const page = await context.next();
   if (!BOTS.test(req.headers.get("user-agent") ?? "")) return page;
   const url = new URL(req.url);
+  const c = await cardOf(serverRPC(), url.pathname).catch(() => null);
   try {
-    const c = await cardOf(serverRPC(), url.pathname);
-    if (!c?.title) return page;
-    const image = `${url.origin}/og${c.path}.png?v=${version(c)}`;
-    let html = (await page.text()).replace(/<title>[^<]*<\/title>/, () => `<title>${esc(c.page)}</title>`);
-    html = setTag(html, "og:title|twitter:title", c.page);
-    html = setTag(html, "description|og:description|twitter:description", c.description.slice(0, 200));
-    html = setTag(html, "og:url", req.url);
-    html = setTag(html, "og:image|twitter:image", image);
-    html = setTag(html, "og:image:alt|twitter:image:alt", c.alt);
+    // og:url names the page shared, card or not (the page's own tag says "/"): a preview never links to the home page.
+    let html = setTag(await page.text(), "og:url", `${url.origin}${url.pathname}`);
+    if (c?.title) {
+      const image = `${url.origin}/og${c.path}.png?v=${version(c)}`;
+      html = html.replace(/<title>[^<]*<\/title>/, () => `<title>${esc(c.page)}</title>`);
+      html = setTag(html, "og:title|twitter:title", c.page);
+      html = setTag(html, "description|og:description|twitter:description", c.description.slice(0, 200));
+      html = setTag(html, "og:image|twitter:image", image);
+      html = setTag(html, "og:image:alt|twitter:image:alt", c.alt);
+    }
     // The body changed: drop the original length and validators.
     const headers = new Headers(page.headers);
     for (const h of ["content-length", "etag", "last-modified"]) headers.delete(h);

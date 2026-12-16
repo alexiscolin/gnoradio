@@ -1,7 +1,6 @@
 package nft
 
 import (
-	"encoding/base64"
 	"strconv"
 	"time"
 
@@ -86,21 +85,34 @@ func TicketSVG(id int) string {
 	return draw(c, serial, attended).Image("ticket for " + c.title)
 }
 
-// TokenURI is a ticket's GRC721 metadata as a data URI, its artwork drawn on
-// the fly. It panics for an unknown ticket.
+// TokenURI is a ticket's artwork, drawn on the fly, as a
+// data:image/svg+xml URI: wallets (Adena) put it straight into an image.
+// It panics for an unknown ticket.
 func TokenURI(tokenID string) string {
+	c, serial, attended := mustTicket(tokenID)
+	return draw(c, serial, attended).Data()
+}
+
+// TokenMetadata is a ticket's metadata as JSON (name, description, image:
+// TokenURI's artwork, attributes). It panics for an unknown ticket.
+func TokenMetadata(tokenID string) string {
+	c, serial, attended := mustTicket(tokenID)
+	return `{"name":` + text.Str("GnoRadio · "+c.title+" #"+pad3(serial)) +
+		`,"description":"GnoRadio concert ticket, drawn on-chain on gno.land","image":` + text.Str(draw(c, serial, attended).Data()) +
+		`,"attributes":[{"trait_type":"event","value":` + strconv.Itoa(c.id) +
+		`},{"trait_type":"artist","value":` + text.Str(ArtistName(c.artist)) +
+		`},{"trait_type":"attended","value":` + strconv.FormatBool(attended) + `}]}`
+}
+
+// mustTicket reads what a ticket shows, by its canonical decimal id.
+func mustTicket(tokenID string) (c concert, serial int, attended bool) {
 	id := text.Atoi(tokenID)
 	ev, serial, attended, ok := fields(id)
 	if !ok || strconv.Itoa(id) != tokenID {
 		panic("nft: unknown ticket")
 	}
-	c, _ := shown(ev, event(ev))
-	meta := `{"name":` + text.Str("GnoRadio · "+c.title+" #"+pad3(serial)) +
-		`,"description":"GnoRadio concert ticket, drawn on-chain on gno.land","image":` + text.Str(draw(c, serial, attended).Data()) +
-		`,"attributes":[{"trait_type":"event","value":` + strconv.Itoa(c.id) +
-		`},{"trait_type":"artist","value":` + text.Str(ArtistName(c.artist)) +
-		`},{"trait_type":"attended","value":` + strconv.FormatBool(attended) + `}]}`
-	return "data:application/json;base64," + base64.StdEncoding.EncodeToString([]byte(meta))
+	c, _ = shown(ev, event(ev))
+	return c, serial, attended
 }
 
 func newCanvas(w, h int) *svg.Canvas {
@@ -154,10 +166,11 @@ func draw(e concert, serial int, attended bool) *svg.Canvas {
 	}
 	c.Circle(555, 200, 14, accent)
 
-	if e.cancelled {
-		stamp(c, "CANCELLED")
-	} else if attended {
+	// A checked-in ticket was there, whatever happened to the concert after.
+	if attended {
 		stamp(c, "I WAS THERE")
+	} else if e.cancelled {
+		stamp(c, "CANCELLED")
 	}
 	return c
 }

@@ -45,10 +45,10 @@ func main(cur realm) {
 }
 
 // Gas:
-// 6477030176
+// 6464578938
 
 // Storage:
 // gno.land/r/gnoradio/catalog/v1: 0
-// gno.land/r/gnoradio/data: 1738
+// gno.land/r/gnoradio/data: 1739
 // gno.land/r/gnoradio/gas: 0
 // gno.land/r/gnoradio/tickets/v1: 0

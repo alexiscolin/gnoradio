@@ -14,6 +14,12 @@ import (
 // bookSetup publishes n tracks of 3 minutes on genre g, one artist each.
 func bookSetup(cur realm, name string, g, n int) []int {
 	reset(cur)
+	// The station plays its first track now, and a pick of it is refused:
+	// that one is none of ids.
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress(name + "on air")))
+	catalog.RegisterArtist(cross(cur), name+" on air", "")
+	publish(cur, name+" on air", g, "3:00")
+	publish(cur, name+" up next", g, "3:00") // and this one next: a pick of it is refused too
 	var ids []int
 	for i := 0; i < n; i++ {
 		testing.SetRealm(testing.NewUserRealm(testutils.TestAddress(name + text.Itoa(i))))

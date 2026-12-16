@@ -48,6 +48,7 @@ func TestRulesHoldNothing(cur realm, t *testing.T) {
 	SupportGnoRadio(cross(cur))
 	uassert.Equal(t, int64(0), balance(realmAddr))
 	syncVault()
+	setGuardian(cur, keeper)
 	testing.SetRealm(testing.NewUserRealm(owner))
 	pay(ugnot)
 	FundPromo(cross(cur))

@@ -264,6 +264,9 @@ type station struct {
 	pz      int64 // paused(pzAt), while pzOK: the schedule did not move since
 	pzAt    int64
 	pzOK    bool
+	hoH     int64 // Main: the hour handAt last answered for, genre hoG: ho
+	hoG     int
+	ho      int64
 }
 
 // station loads a station once per tx.

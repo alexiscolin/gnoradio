@@ -59,7 +59,7 @@ Status: **0.3** = this work · **dApp** = app side · **0.4+** = later · **✕*
 | Pick at a chosen time (`QueueAt`, 15 min to 24 h, 4 per hour, see v0.8) | 0.8 |
 | A published or imported track joins its stations in the same transaction (`radio.PublishTrack`, `radio.ImportTrack`, `radio.ImportTracks` 25 at a time; an import skips New this week, which keeps new releases; `radio.EditTrack` moves a track whose genre or duration changed); permissionless `Sync` (safety net), `Refresh`, `RefreshArtist` | 0.3, on air at publish since v1 |
 | `ScheduleJSON(station)` for the dApp | 0.3 |
-| Main flows like a real radio by a daily clock (calm at night, energy in the evening), computed from the clock: each UTC hour it simulcasts one genre station along an energy line (one step below the daypart's target, the target, one step above, or the nearest genre with a live track): it plays exactly what that station plays, its picks included, joined mid-track on the hour (the jingle covers it), with no rotation of its own and no write, robot or `Sync` needed; an edit or publish on the genre station never makes Main jump; listeners' picks on Main play first and air at once, and a genre station's pick it simulcasts shows, tips (the picker's promo share, ranked on the genre station) and is reported as that pick; the hour's genre reads today's live-genre flags, so a genre that goes live (its first track) or empty changes Main's genre from that moment, even within the hour (a switch like the one on the hour; rare: only a genre's first track, or its last one going, does it) (`radio.HourGenre`, `radio/flow.gno`) | 0.5, simulcast since v1 |
+| Main flows like a real radio by a daily clock (calm at night, energy in the evening), computed from the clock: each UTC hour it simulcasts one genre station along an energy curve that rises one genre an hour from Ambient at 02:00 to Metal & Punk at 21:00 and falls back overnight, so all twenty genres air on Main each day (or the nearest genre with a live track): it plays exactly what that station plays, its picks included, and joins it at the hour when the song it has on air then ends (meanwhile it stays on the previous hour's station, cut there), so every schedule entry starts at its song's start and follows the previous one with no overlap, with no rotation of its own and no write, robot or `Sync` needed; an edit or publish on the genre station never makes Main jump; listeners' picks on Main play first and air at once, and a genre station's pick it simulcasts shows, tips (the picker's promo share, ranked on the genre station) and is reported as that pick; the hour's genre reads today's live-genre flags, so a genre that goes live (its first track) or empty changes Main's genre from that moment, even within the hour (a switch like the one on the hour; rare: only a genre's first track, or its last one going, does it) (`radio.HourGenre`, `radio/flow.gno`) | 0.5, simulcast since v1 |
 | Station jingles (in the app, on tune-in and at the top of the hour) | dApp |
 | Editorial stations based on a playlist, shows at fixed times | 0.4+ |
 | "New this week" (`NumGenres+1`, the last 300 tracks added) and "Listeners' choice" (`NumGenres+2`, the last 500 distinct tracks picked by listeners through `Queue`/`QueueWithNote`, plus the top likes at each `Sync`) stations: fixed-size ring, once full the oldest slot is reused in place (its track leaves `homes`), the rotation stops growing, constant cost; can be programmed like any station, with no genre check | 0.5 |
@@ -70,7 +70,7 @@ Status: **0.3** = this work · **dApp** = app side · **0.4+** = later · **✕*
 |---|---|
 | Concerts, GRC721 tickets drawn on-chain, 100% of the price to the artist | 0.3 (carried over from 0.2) |
 | "I was there" check-in, cancellation, ticket gift | 0.3 |
-| `TokenURI`, tickets per holder | 0.3 |
+| `TokenURI` (the SVG image), `TokenMetadata` (JSON), tickets per holder; `TransferFrom` refuses and points to `TransferTicket` | 0.3 |
 | Resale royalties | ✕ |
 
 ### gnoweb site (`r/gnoradio/home`)
@@ -157,7 +157,7 @@ Position in the loop at time `t`: `(t − epoch − paused(t)) mod total`, where
 // catalog
 func RegisterArtist(cur realm, name, bio string) int
 func CreateArtist(cur realm, kind, name, bio, source string) int              // admin, unclaimed curated artist, or an Audius / Jamendo pointer artist (no name, source = platform id)
-func AssignArtist(cur realm, artistID int, owner address)                      // admin, claim
+func AssignArtist(cur realm, artistID int, owner address)                      // admin, pending claim (72 h, then FinalizeClaim; voided by SetBot)
 func PublishFor(cur realm, caller address, ...) int  // radio writer only: radio.PublishTrack names the signer
 func ImportFor(cur realm, by address, ...) int       // radio writer only, by = the catalog admin
 func EditFor(cur realm, caller address, id int, ...) // radio writer only
@@ -200,19 +200,23 @@ A tip goes 100% to the artist and their collaborators, minus the promo share the
 // catalog
 func SupportGnoRadio(cur realm)                                   // payable, 0.1..1,000,000 GNOT → treasury
 func TipWithSupport(cur realm, trackID int, supportPct int)       // payable, supportPct 0..50; artist = T*100/(100+pct), rest → treasury; Tip = pct 0
-func SetTreasury(cur realm, to address)                           // admin
+func SetTreasury(cur realm, to address)                           // admin; takes over 72 h later (TreasuryChanging {from,to,at}); a new one restarts the clock
+func CancelTreasury(cur realm)                                    // admin or data.Guardian(): drops the pending one (TreasuryChangeCancelled)
 func SetMonthlyGoal(cur realm, ugnot int64)                       // admin
-func Treasury() address
-func SupportJSON() string   // {"treasury","total","supporters","month":"YYYY-MM","monthTotal","goal","top":[{"address","amount"}]}
+func Treasury() address                                           // in force now
+func TreasuryNext() (address, int64)                              // pending one and when it takes over ("", 0: none)
+func SupportJSON() string   // {"treasury","treasuryNext","treasuryAt","total","supporters","month":"YYYY-MM","monthTotal","goal","top":[{"address","amount"}]}
 func ActivityJSON(limit int) string // ≤64, newest first: [{"kind","by","track","artist","amount","at"}]
                                     // kind: publish | like | follow | tip | support | playlist | album | claim
 // radio
 func CuratorQueue(cur realm, stationID, trackID int)              // radio admin: no per-listener or per-artist quotas (duplicate, genre and queue-size rules still apply)
 func ActivityJSON(limit int) string // ≤64: [{"kind":"queue"|"curator","by","track","station","start","at"}]
 // tickets
-func SetServiceFee(cur realm, ugnot int64)                        // admin, 0..10 GNOT; paid tickets: price + exact fee
-func ServiceFee() int64
-func FeesJSON() string      // {"serviceFee","treasury"}; EventsJSON adds "fee"
+func SetServiceFee(cur realm, ugnot int64)                        // admin, 0..10 GNOT, > 0 only with a treasury in force; takes over 72 h later (ServiceFeeChanging {ugnot,at}); paid tickets: price + exact fee
+func CancelServiceFee(cur realm)                                  // admin or data.Guardian() (ServiceFeeChangeCancelled)
+func ServiceFee() int64                                           // in force now; 0 while no treasury is in force
+func ServiceFeeNext() (int64, int64)                              // pending fee and when it takes over
+func FeesJSON() string      // {"serviceFee","treasury","serviceFeeNext","serviceFeeAt","treasuryNext","treasuryAt"}; EventsJSON adds "fee"
 ```
 
 Activity feeds are fixed-size rings of 64 entries: storage does not grow.
@@ -240,15 +244,15 @@ func Unqueue(cur realm, stationID, trackID int)  // admin: removes the track fro
 Details, measurements and the threat model: [ARCHITECTURE-v1.md](ARCHITECTURE-v1.md).
 
 - **One data realm.** `r/gnoradio/data` holds every record as string collections (`Get`, `Page`, `Set`, `Batch`) and is never replaced; each rules realm is the only writer of its role's collections. Record layouts are those of the review notes below; the realms keep no typed state, so `p/store`'s `Seq`, `Map` and `IDs` and the persisted `blocks.List` are gone (the codecs stay).
-- **Releases instead of migrations.** The data owner proposes a new set of rules realms (`data.Propose`); each says `Ready`; 72 hours later they become the writers at once, with nothing copied. `data.Pause` replaces `Freeze`; `data.Writer(role)` replaces `SetSuccessor`/`Successor`, `SetRadioRealm` and the sibling realms; the migration readers (`UsersPage`, `LikesPage`, `TippedPage`, `SupportersPage`, `PromoPage`, `RotationPage`, `StatePage`, `StationState`, `FlowState`) are removed.
-- **Roles.** Every admin role is two-step (`OfferAdmin`, `AcceptAdmin`, `RenounceAdmin`) and survives a release; `TransferAdmin` is gone. `data` has an owner and a separate guardian (pause and cancel only). The owner can replace the guardian with `data.GuardianReplace(to)`: `to` takes over 2x the delay (144 h) later, and the guardian cannot cancel it.
+- **Releases instead of migrations.** The data owner proposes a new set of rules realms (`data.Propose`); each says `Ready`; 12 hours later (`data.DELAY`; 72 on onyx's data realm, deployed first) they become the writers at once, with nothing copied. `data.Pause` replaces `Freeze`; `data.Writer(role)` replaces `SetSuccessor`/`Successor`, `SetRadioRealm` and the sibling realms; the migration readers (`UsersPage`, `LikesPage`, `TippedPage`, `SupportersPage`, `PromoPage`, `RotationPage`, `StatePage`, `StationState`, `FlowState`) are removed.
+- **Roles.** Every admin role is two-step (`OfferAdmin`, `AcceptAdmin`, `RenounceAdmin`) and survives a release; `TransferAdmin` is gone. `data` has an owner and a separate guardian (pause and cancel only). The owner role changes hands in public: `data.Offer(to)`, then `Accept()` by `to` once `data.HANDOVER` (72 h) passed. The owner can replace the guardian with `data.GuardianReplace(to)`: `to` takes over 72 h later. The guardian vetoes either with `data.Veto("owner" | "guardian", to)`, naming the address it saw (a swapped target is refused), except the replacement announced after a veto, which waits `data.SLOW` (30 days) and cannot be vetoed. Renouncing is an owner change too: `data.Offer(<data's own address>)`, then `data.Renounce()` once `HANDOVER` passed, vetoable. The guardian can lock a pending owner change with `data.Endorse(to)`: `Offer` is then refused until `to` accepts or the guardian vetoes it (an endorsement ends with a guardian the owner replaced). (Onyx's data realm, deployed earlier: the guardian replaced 144 h after, no veto, the owner handed over at once.) `catalog.SetTreasury`, `tickets.SetServiceFee` and `home.SetAppURL` take over 72 h after they are set; the admin or the guardian cancels them meanwhile (`CancelTreasury`, `CancelServiceFee`, `CancelAppURL`). `catalog.FundPromo` is refused while the guardian is empty or is the owner.
 - **Addresses.** Upper-case addresses are refused everywhere (`role.Canonical` in `p/gnoradio/role`).
-- **Door.** `CheckIn(ticketID, code)` needs a `tickets.Present(ticketID, code)` by the current holder, with the same door code (4 to 8 digits, shown by the door page after the scan), from the last 10 minutes (`PresentedAt(ticketID, code)`); both open 12 h before the start and close 12 h after it.
+- **Door.** `CheckIn(ticketID, code)` needs a `tickets.Present(ticketID, code)` by the current holder, with the same door code (4 to 8 digits, shown by the door page after the scan), from the last 10 minutes (`PresentedAt(ticketID, code)`); both open 12 h before the start and close 12 h after it. The artist names up to 10 door staff per concert (`SetDoorStaff(eventID, addr, on)`, `DoorStaff(eventID)`), who check in like the artist; `CheckInMany(eventID, "id:code,id:code")` takes up to 100 tickets of one concert, skips (writes nothing for) a ticket `CheckIn` would refuse and returns `{"in":[…],"skipped":[…]}`. The door and `CancelEvent` also work while moderators hide a concert (hiding unlists, it voids no ticket); `CancelEvent` is refused once the concert started. Starts are at most 2 years ahead.
 - **Proof host.** `Claim` takes a proof on a plain host only; `catalog.ProofHost(id)` and `"proofHost"` / `"verified"` in the artist JSON show it next to the ✓; a curated import cannot be verified with a proof on its source host.
-- **Coins.** Promo budgets sit in `data`'s vault; the funder withdraws with `data.VaultWithdraw("catalog/" + 8-digit artist id)`, even while paused. Rules realms end every transaction holding nothing.
+- **Coins.** Promo budgets sit in `data`'s vault; the funder withdraws with `data.VaultWithdraw("catalog/" + 8-digit artist id)`, even while paused or after a writer is retired; a release in force can hold and pay them out, so its 12 h public delay (`data.DELAY`) is the funders' and the guardian's window. Rules realms end every transaction holding nothing.
 - **Tickets.** The GRC721 tokens live in the permanent `tickets/nft`, which mints and moves only for the tickets realm in force and only from the signing wallet.
 - **Robot certificates** are bound to the data realm's path as well as the chain id.
-- **Tip shares.** The promo share is 0% until the artist sets it; a tipper who picked the track on air pays no share at all, to nobody.
+- **Tip shares.** The promo share is 0% until the artist sets it; a tipper who picked the track on air pays no share at all, to nobody. A collaborator of the track takes only their split, never the promo share (as picker or referrer), as they cannot take a sponsored pick of it either.
 
 ## 5. Launch catalog (~1,200 tracks, at most 1,600)
 
@@ -301,7 +305,7 @@ The gas golden filetests (`z_gas_*` in each realm, written by `tools/gasfix`) re
 - radio: `Prune` removed (duplicate of `Refresh`); `RefreshArtist`, `RestoreSlot`.
 - tickets: a ticket for a hidden concert no longer shows title, venue or artist; `CheckIn` refuses a cancelled concert; `&` accepted.
 - JSON: validated fields (text, names, URLs, hashes, licenses, addresses) are written with `text.Str()` without escaping, because escaping costs ~1 M gas per field (`TracksJSON(0,50)` went from ~96 M to ~300 M); tests check that the validators refuse `"`, `\` and control characters.
-- home: `SetAppURL(cur, url)` (catalog admin, https, 100 characters max) and "Open in the app" links; buy link = price + service fee; CC licenses of all versions/ports; `catalog?g=N`, pagination (artist, playlist, listener, past concerts, moderation); GnoRadio support, activity feed, `$source` links; each realm has a `Render` that links to home.
+- home: `SetAppURL(cur, url)` (catalog admin, https, 100 characters max; takes over 72 h later, `CancelAppURL` by the admin or the guardian, `AppURLNext()`, the home banner shows it) and "Open in the app" links; buy link = price + service fee; CC licenses of all versions/ports; `catalog?g=N`, pagination (artist, playlist, listener, past concerts, moderation); GnoRadio support, activity feed, `$source` links; each realm has a `Render` that links to home.
 
 ### Review v0.4.2 (gas and deposit)
 
@@ -326,7 +330,7 @@ The gas golden filetests (`z_gas_*` in each realm, written by `tools/gasfix`) re
 
 ### Review v0.5 (verification, storage, flow)
 
-- **Artist verification by a robot** (the moderator can also verify by assigning a profile, `AssignArtist`; curated imports only that way) (`catalog/verify.gno`, `docs/VERIFICATION.md`): tips and paid tickets are only for verified artists; proof on a page of the artist's, read by a robot with a limited role, 72 h public delay, `CancelClaim` / `ResetOwner` for the admin; no escrow.
+- **Artist verification by a robot** (the moderator can also verify by assigning a profile, `AssignArtist`, or an owned one, `Verify`, after the same 72 h public wait; curated imports only that way) (`catalog/verify.gno`, `docs/VERIFICATION.md`): tips and paid tickets are only for verified artists; proof on a page of the artist's, read by a robot with a limited role, 72 h public delay, `CancelClaim` / `ResetOwner` for the admin; no escrow.
 - **Tree storage** (`store/v0`): `Seq`, `Map` and `IDs` sit on a sparse tree with fanout 32 and counters. A write rewrites one leaf and one path (log32 of the number of leaves: 3 levels for 32,000 leaves) instead of the array of all tracks or buckets, which made gas grow with the catalog. Pages at any offset (`Keys`, `IDs.Page`) go down through the counters. Sparse `Map` buckets: sized for 1 M listeners at no cost while they are empty.
 - `updateTop` no longer rewrites the chart when it does not change.
 - **Main flow** (`radio/flow.gno`): see §2 Radio.
@@ -362,7 +366,7 @@ func TopCuratorsJSON(stationID int) string // {"station","since","top":[{"addres
 
 ### Review v0.6.1 (security, gas, migration)
 
-- **Verification**: no more global cap of 50 claims per day (a single person could use it up every day). `SetBot` (changing or revoking the robot's key) cancels at once all pending claims signed by the old key: `FinalizeClaim` refuses them, `ClaimJSON` no longer shows them; the artist claims again with a new certificate.
+- **Verification**: no more global cap of 50 claims per day (a single person could use it up every day). `SetBot` (changing or revoking the robot's key) cancels at once all pending claims signed by the old key: `FinalizeClaim` refuses them, `ClaimJSON` no longer shows them; the artist claims again with a new certificate. Setting the current key again is refused (it would void the live claims too); `SweepClaims(n)` deletes the voided claims a first `SetBot` left. `AssignArtist` always records a pending claim with the same 72 h wait, a fresh import included (otherwise a stolen admin key could hide a claimed artist, release its name, re-create and re-import it, and assign the copy to itself at once); like any pending claim, a `SetBot` key change voids it and the admin assigns again; `CancelClaim` is open to the admin and the data realm's guardian. A pending claim's storage deposit (about 0.05 GNOT: 508 bytes with no proof, plus the proof link, at 100 ugnot a byte) goes back to whoever deletes the record, as the chain refunds freed storage to the signer: the artist on `FinalizeClaim`, the canceller on `CancelClaim`, `SetBot` or `SweepClaims`. The realm cannot return it to the claimant (it is the chain's deposit, not coins the realm holds).
 - **Configurable sibling realms**: `SetRadioRealm(path)` (the realm allowed to call `RadioTip`, added to the siblings), `SetSibling(path, on)`, `RadioRealm()`, `SiblingRealms()`. A collaborator (`splits`) can no longer be a GnoRadio realm (the shares would be stuck there). The catalog path used by radio stays the one it imports (`radio` v1 will import the catalog it pays).
 - **Likes**: stored separately, by range of 512 track ids (`likeSets`, key `address/range`); a like rewrites at most a 4.6 KB list and no longer touches the listener's record, nor those of their chunk neighbours; no more ~29,000 cap. `LikedPage` and the count in `UserStats` read one entry per 512 tracks of the catalog. Migration: `LikesPage(offset, limit)` (`address/range` keys), `TippedPage(addr, offset, limit)` (set of supported tracks).
 - **store/v0**: `node.kids` becomes a slice, nil on leaves (a fixed array stored 32 typed nil pointers in each leaf): a new `Map` leaf costs ~1.5 KB of deposit instead of ~4.7 KB. `Slice` removed (unused).
@@ -376,7 +380,7 @@ A listener pick costs a fee (~0.01 GNOT) and a storage deposit (up to ~0.1 GNOT,
 
 ```go
 // catalog (sponsor.gno): the GNOT sit in the data realm's vault (v1), account "catalog/<8-digit artist id>"
-func FundPromo(cur realm)                                // payable (ugnot, IsUserCall), verified owning artist, 0.1..1,000,000 GNOT
+func FundPromo(cur realm)                                // payable (ugnot, IsUserCall), verified owning artist, 0.1..1,000,000 GNOT; refused while data's guardian is empty or its owner
 func SetPromoPay(cur realm, ugnotPerPick int64, perDay int) // 10,000..500,000 ugnot (0 = pause, 200,000 by default), daily cap 1..100 (0 = the default, 10)
 // data.VaultWithdraw(cur realm, acct string)           // the funder only, unreserved part; works with artist hidden, not verified, profile taken over, GnoRadio paused (v1; was catalog WithdrawPromo)
 func PromoReserve / PromoClaim / PromoRelease            // radio realm in force only (data.Writer("radio")); v1 adds the funding generation

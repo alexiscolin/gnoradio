@@ -134,15 +134,6 @@ func queue(cur realm, caller address, stationID, trackID int, curator, sponsored
 	}
 	st.fold(ts)
 	start := st.place(ts, dur, at)
-	// Main's simulcast is not a slot: picking the track it plays would
-	// restart it over itself.
-	if st.id == MainStation && at == 0 {
-		if _, prog := st.playing(ts); !prog {
-			if tr, _, _, _ := st.between(ts); tr == trackID {
-				panic("radio: this track is already programmed")
-			}
-		}
-	}
 	// The replay gap counts from when the pick really airs: a pick for now
 	// may wait up to 2 hours behind others, a booked one keeps its time.
 	gapAt := airs
@@ -224,6 +215,23 @@ func queue(cur realm, caller address, stationID, trackID int, curator, sponsored
 		sponsorQuota(st, artistID, dur, airs, gapAt)
 	}
 	if at == 0 {
+		// The rotation (Main: its simulcast) is not a slot: picking the track
+		// it plays would play it twice (checked last: other refusals say more).
+		if _, prog := st.playing(ts); !prog {
+			if tr, _, _, _ := st.between(ts); tr == trackID {
+				panic("radio: this track is already programmed")
+			}
+		}
+		// Nor the track it plays right after the pick: a genre station's
+		// rotation resumes where the pick paused it, Main's simulcast where
+		// the station it relays is then.
+		next := start
+		if st.id == MainStation {
+			next += dur
+		}
+		if tr, _, _, _ := st.between(next); tr == trackID {
+			panic("radio: this track is already programmed")
+		}
 		st.setPicked(trackID, start) // a booked pick is in the schedule; fold records it once aired
 	}
 	var pay int64

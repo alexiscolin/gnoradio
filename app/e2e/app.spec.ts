@@ -114,7 +114,11 @@ test("3. radio: Listen tunes in with the jingle, stations switch, media session 
   await expect(p.getByRole("button", { name: meta, exact: true })).toBeVisible();
   const sched = await rpc.schedule(0, 900);
   const around = sched.entries.filter((e) => e.start <= sched.now + 10 && e.end >= sched.now - 30);
-  const titles = await Promise.all(around.map(async (e) => (await rpc.track(e.track)).title));
+  // A pointer shows its placeholder name (the /api/meta stand-in names nothing), as in test 5.
+  const titles = await Promise.all(around.map(async (e) => {
+    const t = await rpc.track(e.track);
+    return t.title || (t.audio.startsWith("jamendo:") ? "Jamendo track" : t.audio.startsWith("audius:") ? "Audius track" : "");
+  }));
   expect(titles).toContain(meta);
   await expect(page).toHaveTitle(new RegExp(`^● ${esc(meta)} · .* — Main live$`));
 

@@ -152,7 +152,8 @@ func TestRadioRealmUpgrade(cur realm, t *testing.T) {
 	data.Ready(cross(cur))
 	testing.SkipHeights(data.DELAY/5 + 1)
 	uassert.Equal(t, next, radioPath())
-	verified(cur, getTrack(rd(), id).Artist) // any write puts the release in force
+	testing.SetRealm(testing.NewUserRealm(carol))
+	Follow(cross(cur), getTrack(rd(), id).Artist) // any write puts the release in force
 	toP, _ := radioTip(cur, id, 0, carol, picker, "", ugnot)
 	uassert.Equal(t, int64(50_000), toP)
 	testing.IssueCoins(realmAddr, ugnots(ugnot))
@@ -162,4 +163,24 @@ func TestRadioRealmUpgrade(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	uassert.AbortsContains(t, cur, "cannot be a GnoRadio realm", func() { SetTreasury(cross(cur), chain.PackageAddress(old)) })
 	uassert.AbortsContains(t, cur, "cannot be a GnoRadio realm", func() { SetTreasury(cross(cur), chain.PackageAddress(next)) })
+}
+
+// A collaborator takes no promo share, as picker or as referrer (as
+// PromoReserve refuses them a sponsored pick): only their split.
+func TestRadioTipCollabNoShare(cur realm, t *testing.T) {
+	owner, collab, _, id := promoTrack(cur) // collab 30%
+	testing.SetRealm(testing.NewUserRealm(owner))
+	SetPromoShare(cross(cur), 20)
+	o0, c0 := balance(owner), balance(collab)
+	toP, toR := radioTip(cur, id, 0, who("fan"), collab, "", 10*ugnot)
+	uassert.Equal(t, int64(0), toP)
+	uassert.Equal(t, int64(0), toR)
+	uassert.Equal(t, int64(3*ugnot), balance(collab)-c0)
+	uassert.Equal(t, int64(7*ugnot), balance(owner)-o0)
+	// As referrer, the picker alone takes the share.
+	picker := who("picker")
+	toP, toR = radioTip(cur, id, 0, who("fan"), picker, collab, 10*ugnot)
+	uassert.Equal(t, int64(2*ugnot), toP)
+	uassert.Equal(t, int64(0), toR)
+	uassert.Equal(t, int64(0), balance(realmAddr))
 }

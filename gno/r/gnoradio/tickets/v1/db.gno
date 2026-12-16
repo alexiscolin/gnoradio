@@ -26,9 +26,10 @@ const (
 	cMeta     = "tickets/meta"     // "n" -> Rec(events, tickets)
 	cConfig   = "tickets/config"   // admin, fee
 	cPresent  = "tickets/present"  // P(ticket) -> Rec(holder, unix time, door code) of its last Present
+	cStaff    = "tickets/staff"    // P(event)/address -> "" (door staff)
 )
 
-var collections = []string{cEvents, cTickets, cByArtist, cUpcoming, cAhead, cOwned, cBuyers, cAttended, cMeta, cConfig, cPresent}
+var collections = []string{cEvents, cTickets, cByArtist, cUpcoming, cAhead, cOwned, cBuyers, cAttended, cMeta, cConfig, cPresent, cStaff}
 
 // setup makes the collections and the first settings, once: a later
 // release finds them made (it is not the writer in its init).
@@ -41,12 +42,15 @@ func setup(cur realm, holder address) {
 	}
 }
 
-// save writes ops in one call: data.Set or data.Remove for one op, else one
-// data.Batch.
+// save writes ops: data.Set or data.Remove for one op, else data.Batch, 64
+// ops a call.
 func save(cur realm, ops store.Ops) {
 	switch {
 	case len(ops) == 0:
 	case len(ops) > 4:
+		for ; len(ops) > 4*64; ops = ops[4*64:] {
+			data.Batch(cross(cur), ops[:4*64])
+		}
 		data.Batch(cross(cur), ops)
 	case ops[0] == store.OpSet:
 		data.Set(cross(cur), ops[1], ops[2], ops[3])
@@ -119,12 +123,37 @@ func getEvent(id int) *Event {
 // visible: not hidden by moderation, and its artist profile is visible.
 func visible(e *Event) bool { return e != nil && !e.Hidden && catalog.ArtistVisible(e.ArtistID) }
 
-func mustEvent(id int) *Event {
+// mustExist is an event, visible or not: the door and the artist's cancel
+// work for a concert moderators hide (hiding unlists, it voids no ticket).
+func mustExist(id int) *Event {
 	e := getEvent(id)
-	if !visible(e) {
+	if e == nil {
 		panic("tickets: unknown concert")
 	}
 	return e
+}
+
+func staffKey(eventID int, addr address) string { return store.Pad(eventID) + "/" + addr.String() }
+
+func has(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func intsJSON(ids []int) string {
+	var b strings.Builder
+	b.WriteString("[")
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		b.WriteString(text.Itoa(id))
+	}
+	return b.String() + "]"
 }
 
 // ---- tickets: chunks of nft.Chunk records ----

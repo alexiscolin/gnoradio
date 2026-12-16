@@ -8,6 +8,7 @@ import { NOT_RESPONDING, type Player, usePosition } from "../player/usePlayer";
 import { Help } from "./Help";
 import { Cover } from "./Cover";
 import { Dial } from "./Dial";
+import { playLabel } from "./Chrome";
 import { Shape } from "./Shapes";
 import type { SupportTarget } from "./SupportSheet";
 import { tippable } from "./Verify";
@@ -39,7 +40,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
     const modal = window.matchMedia("(max-width: 900px)").matches;
     if (!modal) return;
     const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const others = [...document.querySelectorAll<HTMLElement>(".shell > :not(.now, .toast)")];
+    const others = [...document.querySelectorAll<HTMLElement>(".shell > :not(.now, .now-live, .toast)")];
     for (const el of others) el.inert = true;
     closeRef.current?.focus();
     // A dialog opened from the sheet (PickNext, Support) or an open help popover handles its own Escape: close one layer at a time.
@@ -53,15 +54,17 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
   }, [open, onClose]);
   const live = p.mode === "live";
   const chainNow = p.chainNow();
+  const loading = p.playing && p.buffering; // on, but no sound yet (or stalled)
   // Live but not listening: the radio goes on, so the dial shows what is on air now and keeps turning.
   const [, setTick] = useState(0);
   useEffect(() => {
     // Not while the sheet is closed on a phone (opening it renders anyway); the desktop column is always on screen.
-    if (!live || p.playing || (!open && window.matchMedia("(max-width: 900px)").matches)) return;
+    if (!live || (p.playing && !loading) || (!open && window.matchMedia("(max-width: 900px)").matches)) return;
     const id = window.setInterval(() => { setTick((n) => n + 1); }, 1000);
     return () => { window.clearInterval(id); };
-  }, [live, p.playing, open]);
-  const airing = live && !p.playing ? p.entries.find((e) => e.start <= chainNow && e.end > chainNow) : undefined;
+  }, [live, p.playing, loading, open]);
+  // Not listening, or no sound yet: the dial follows the chain, never an element still at 00:00.
+  const airing = live && (!p.playing || loading) ? p.entries.find((e) => e.start <= chainNow && e.end > chainNow) : undefined;
   const t = cat.byId.get(airing?.track ?? p.current);
   const artist = t ? cat.artists.get(t.artist) : undefined;
   const st = cat.stations.find((s) => s.id === p.station);
@@ -106,6 +109,9 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
   }) : null;
 
   return (
+    <>
+    {/* Screen readers hear each new track once, politely, only while it plays; outside the sheet, which a phone hides. */}
+    <p className="sr now-live" aria-live="polite">{p.playing && t ? `Now playing: ${t.title} by ${t.artistName}` : ""}</p>
     <section className={`now${open ? " open" : ""}${mine ? " mine" : ""}`} aria-label="Now playing" {...(open ? { role: "dialog", "aria-modal": true } : {})}>
       <button ref={closeRef} className="sheet-close" onClick={onClose} aria-label="Close player"><Icon name="chevron-down" size={26} /></button>
       <div className="now-top">
@@ -176,6 +182,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
             <span className="error small" role="alert">
               {p.error}
               {!live && p.error === NOT_RESPONDING && p.queue.length > 1 && <> <button className="link" onClick={p.next}>Next</button></>}
+              {live && p.error === NOT_RESPONDING && p.playing && " The next track starts on its own."}
             </span>
           )}
         </div>
@@ -236,7 +243,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
 
       <div className={`controls${live ? " with-pick solo" : ""}`}>
         {!live && <button onClick={p.prev} disabled={p.queue.length < 2} aria-label="Previous track" title={p.queue.length < 2 ? "Pick an album or playlist in the Library" : "Previous track"}><Icon name="prev" size={20} /></button>}
-        <button className="play" onClick={p.toggle} aria-label={live ? (p.playing ? "Stop listening" : "Listen live") : p.playing ? "Pause" : "Play"}><Icon name={p.playing ? (live ? "stop" : "pause") : "play"} size={26} /><span className="play-txt">{live ? (p.playing ? "Stop" : "Listen") : p.playing ? "Pause" : "Play"}</span></button>
+        <button id="listen" className="play" onClick={p.toggle} aria-label={playLabel(live, p.playing, loading)} aria-busy={loading}><Icon name={p.playing ? (live ? "stop" : "pause") : "play"} size={26} /><span className="play-txt">{loading ? "Loading…" : live ? (p.playing ? "Stop" : "Listen") : p.playing ? "Pause" : "Play"}</span></button>
         {!live && <button onClick={p.next} disabled={p.queue.length < 2} aria-label="Next track" title={p.queue.length < 2 ? "Pick an album or playlist in the Library" : "Next track"}><Icon name="next" size={20} /></button>}
         {/* On the radio only: pick what plays next, a compact blue button beside Go live. */}
         {live && (
@@ -270,7 +277,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
           {upNext.map((e) => (
             <div key={`${String(e.track)}-${String(e.start)}`} className={`row tiny${e.queued ? " picked" : ""}`}>
               <span className="mono muted">{new Date(e.start * 1000).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>
-              <span>{e.title}</span>
+              <span>{cat.byId.get(e.track)?.title ?? e.title}{cat.byId.get(e.track)?.artistName && <span className="muted"> · {cat.byId.get(e.track)?.artistName}</span>}</span>
               {e.queued && <span className="tag blue"><Shape g="quarter" size={8} fill="currentColor" /> {e.by ? <>picked by <Who address={e.by} shown={who} go={go} /></> : "curator pick"}</span>}
             </div>
           ))}
@@ -284,6 +291,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
         </div>
       )}
     </section>
+    </>
   );
 }
 

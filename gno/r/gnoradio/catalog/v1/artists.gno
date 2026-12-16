@@ -68,7 +68,13 @@ func CreateArtist(cur realm, kind, name, bio, source string) int {
 }
 
 // AssignArtist hands an unclaimed artist to the wallet that proved it owns
-// the profile (claim checked off-chain). Their tracks then receive tips.
+// the profile (claim checked off-chain) as a pending claim, public on the
+// moderation page for claimDelay, that FinalizeClaim applies (the profile
+// turns verified, its tracks receive tips) and the admin or the data realm's
+// guardian can cancel (CancelClaim). Never at once, a fresh import included:
+// a stolen admin key could otherwise hide a claimed artist, release its name,
+// re-create and re-import it and assign the copy to itself. Like every
+// pending claim it is voided by a robot key change (SetBot).
 func AssignArtist(cur realm, artistID int, owner address) {
 	onlyAdmin(cur)
 	t := rd()
@@ -79,13 +85,10 @@ func AssignArtist(cur realm, artistID int, owner address) {
 	if !role.Canonical(owner) || data.IsGnoRadio(owner) || artistOf(t, owner) != 0 {
 		panic("catalog: this wallet is invalid or already has an artist profile")
 	}
-	a.Owner, a.Verified = owner, true
-	putArtist(t, a)
-	t.del(cClaims, store.Pad(a.ID))
-	t.set(cOwners, owner.String(), text.Itoa(a.ID))
-	t.activity("claim", owner, "0", text.Itoa(a.ID), "0")
+	_, gen := botKey(t)
+	t.set(cClaims, store.Pad(a.ID), store.Rec(owner.String(), "", text.Itoa64(now()), text.Itoa(gen)))
 	save(cur, t)
-	emitEvent("ArtistClaimed", "id", text.Itoa(a.ID), "owner", owner.String())
+	emitEvent("ClaimProposed", "artist", text.Itoa(a.ID), "to", owner.String(), "proof", "")
 }
 
 // Follow and Unfollow an artist.

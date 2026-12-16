@@ -1,7 +1,7 @@
 # Deploying GnoRadio
 
 How GnoRadio goes on a public chain, who holds which key, and what to do once it is live.
-Nothing is deployed yet. The design behind it (a permanent data realm, rules realms that can
+Onyx runs it (release v2 in force under `nym-alexiscolin000/gnoradio`); mainnet does not yet. The design behind it (a permanent data realm, rules realms that can
 be replaced, an owner and a guardian) is in [ARCHITECTURE-v1.md](ARCHITECTURE-v1.md).
 
 ## Where it lives
@@ -17,14 +17,15 @@ gno.land/r/nym-alexiscolin000/gnoradio/{catalog,radio,tickets,home}/v1   the rul
 
 `tools/deploy/stage.py` copies `gno/` with every `gno.land/{p,r}/gnoradio/` path rewritten to
 that namespace (no tests, no devseed); `tools/deploy/test_stage.py` checks it. `tools/deploy/deploy.sh`
-stages, lints every package with the chains' release (gno v1.5.0) and refuses to submit if one
-fails, then submits each package in order with your gnokey key and waits for it to be enabled
+stages, lints every package with the chain's release (gno v1.8.1 for mainnet and local; for
+onyx, which runs v1.9.0-rc.2, it refuses to start without `GNO_TOOLCHAIN=<that release's folder>`
+or `GNO=<its gno>`) and refuses to submit if one fails, then submits each package in order with your gnokey key and waits for it to be enabled
 before the next: `p/text`, `svg`, `store`, `safe`, `blocks`, `role`, then `r/data`, then
 `catalog/v1`, `tickets/nft`, `tickets/v1`, `radio/v1`, `home/v1`.
 
 ```sh
-tools/deploy/deploy.sh --dry-run onyx <your gnokey key name> nym-alexiscolin000   # checks, prints, signs nothing
-tools/deploy/deploy.sh onyx <your gnokey key name> nym-alexiscolin000
+GNO=<rc.2's gno> tools/deploy/deploy.sh --dry-run onyx <your gnokey key name> nym-alexiscolin000   # checks, prints, signs nothing
+GNO=<rc.2's gno> tools/deploy/deploy.sh onyx <your gnokey key name> nym-alexiscolin000
 ```
 
 Both chains run `inert` code submission: a submitted package is parked until an approver
@@ -41,7 +42,12 @@ environment, applied to the functions too, so the robot reads the same paths).
 
 Decided on 2026-10-08. GnoRadio launches free and non-commercial: the operator takes no fee.
 
-- Ticket service fee 0: leave `tickets.SetServiceFee` unset (the realm's default is 0).
+- Ticket service fee 0: leave `tickets.SetServiceFee` unset (the realm's default is 0). A fee, when
+  set, is added to the price and goes to GnoRadio (its treasury), never taken from the artist.
+- No concerts on mainnet at launch: the mainnet app shows no concert or ticket screen
+  (`concertsOn` in `app/src/lib/network.ts`; `app/scripts/check-bundle.sh mainnet` proves the
+  bundle holds none). The tickets realms are deployed all the same; the next tickets release
+  holds a ticket's price in escrow until the concert has taken place, and turns them on.
 - No support fee to the operator: no "+10%" on tips and no direct support. Tips and ticket
   prices go 100% to the artists, as always.
 - Listeners and artists still pay their own transactions' gas: that is the chain, not a fee.
@@ -82,12 +88,18 @@ good:
    `SetTreasury` does not check for visible NC tracks (a counter kept on import, hide and
    artist-hide would cost gas on every hot path), so the order is an operator rule. A bulk
    hide-by-licence can come as a new release when needed.
-2. Set the treasury first (`catalog.SetTreasury`). A ticket fee needs it: `tickets.SetServiceFee`
-   alone changes nothing and raises no error, because the fee only applies while a treasury is
-   set. A fee stored earlier switches on, with the price plus fee to attach, the moment the
-   treasury is set: quote it to buyers first.
-3. Then set the service fee (`tickets.SetServiceFee`).
-4. The app and gnoweb show the fee features again by themselves.
+2. Set the treasury first (`catalog.SetTreasury`). It takes over **72 hours later** by itself
+   (`TreasuryChanging` with its `at`; `catalog.TreasuryNext()` and `SupportJSON` "treasuryNext" /
+   "treasuryAt" show it meanwhile), and the admin or the guardian can cancel it until then
+   (`catalog.CancelTreasury`). The first one waits too.
+3. Then, once that treasury is **in force**, set the service fee (`tickets.SetServiceFee`): a fee above 0
+   is refused while no treasury is in force ("set a treasury first"), and it too takes over 72 hours
+   later (`ServiceFeeChanging`; `FeesJSON` "serviceFeeNext" / "serviceFeeAt"), cancellable by the
+   admin or the guardian (`tickets.CancelServiceFee`). So a fee is live about 144 hours after the
+   treasury was set; it stays 0 at any moment no treasury is in force.
+4. The app and gnoweb show the fee features again by themselves. Concerts and tickets are off in
+   the mainnet app for now (`app/src/lib/network.ts`, `concertsOn`): the next tickets release
+   holds the price in escrow until the concert has taken place; the tickets realms stay deployed.
 
 ### Re-importing a pointer
 
@@ -99,25 +111,53 @@ fresh chain). To import one again after a wrong import: `HideTrack`, then
 
 ## Costs
 
-Measured on the v1 devnet, gas price 1 ugnot per 1,000 gas and 100 ugnot per stored byte on
-both chains (2026-10-08):
+Measured on a local chain running mainnet's code (gno v1.8.1) with mainnet's parameters (gas
+price 1 ugnot per 1,000 gas, 100 ugnot per stored byte, inert code submission), deploying this
+code, sending the setup calls and importing the whole launch catalog on one fresh chain, the
+curated-only launch on a second (round-3 verification, 2026-12-15/16). A fee is spent: the
+chain charges the whole fee offered, not the gas used. A deposit is locked: it comes back only if the storage is
+freed, so for a permanent catalog count it as spent.
 
-- Submissions: 12 × 0.2 GNOT at most = 2.4 GNOT.
-- Storage deposits, charged when each package is enabled: about 91 GNOT for the code
-  (`safe/v0`'s word list alone 30 GNOT, `catalog/v1` 23, `radio/v1` 12.5), a few more for
-  `data`'s first records: budget **100 GNOT**. A deposit is locked, not spent: it comes back
-  if the storage is freed. Each submission allows up to 100 GNOT (`-max-deposit`); only what
-  is stored is taken.
-- Setup calls after the deploy (robot keys, treasury, hosts, app URL, fee): well under 1 GNOT.
-- The launch catalog, paid by the operator, in batches of 25 (`radio.ImportTracks`). Simulated
-  on the 5k-track devnet: one line 60.8M gas, 25 lines 735M, so about 33M per call and 28.1M per
-  track; each track stores about 360 bytes (its record and its genre station; an import skips New
-  this week). `import.py` asks 1.5x the measured gas and prices it at the live gas price plus 20%
-  (the whole offered fee is charged): about 1.32 GNOT of fee per full batch, so about 0.053 GNOT
-  of fee + 0.036 GNOT of deposit = **about 0.09 GNOT a track**, plus about 0.11 GNOT per new
-  artist. About **110 GNOT for the ~1,200 tracks SPEC §5 sources**, about **145 GNOT for 1,600**
-  (80 per station, the ceiling `tools/curate` aims at), **about 445 GNOT for 5,000**.
-  `tools/deploy/import.py --dry-run` prints the exact figure first.
+- **Deploy, 12 packages:** 12 x 0.3 GNOT of fees at most (300M gas each; `catalog/v1`, the
+  largest, uses 171.8M) = 3.6 GNOT. Storage deposits, taken from the deployer when each package
+  is enabled: **135.3 GNOT** (`catalog/v1` 40.3, `safe/v0`'s word list 30.2, `radio/v1` 21.1,
+  `tickets/v1` 14.8, `home/v1` 10.6, `data` 7.5, `store` 3.5, `tickets/nft` 3.5, `blocks` 1.5,
+  `text` 1.1, `role` 0.6, `svg` 0.6). Each submission allows up to 100 GNOT
+  (`-max-deposit`); the deployer must still hold the deposits when the approvers act. The
+  approvers pay the enabling gas (566M, 295M of it for `safe/v0`).
+- **Setup calls** (guardian handover, robot keys, archive.org, app URL, contact, admin handover:
+  the 13 calls of [The setup calls, as commands](#the-setup-calls-as-commands)): 0.39 GNOT of
+  fees, 0.26 locked.
+- **Launch catalog** (457 artists, 4,788 tracks, 131 albums), signed by the catalog admin.
+  `import.py` and `albums.py` simulate each call, then ask the gas it used + 10% + 2M, at the
+  live gas price + 5%:
+
+  | Item | Gas used (avg) | Fee | Deposit | All-in |
+  |---|---|---|---|---|
+  | Track, curated and pointer interleaved (192 batches of 25) | 375M a batch | 0.017 | 0.096 | **0.114** |
+  | Artist (`CreateArtist`, 457) | 23M (32M at most) | 0.029 | 0.081 | **0.11** |
+  | Album (`CreateAlbum`, 131) | 46M | 0.055 | 0.031 | **0.086** |
+
+  In GNOT, spent (fees) / locked (deposits):
+
+  | Run | Spent | Locked | All-in |
+  |---|---|---|---|
+  | Deploy, 12 packages (`deploy.sh`) | 3.6 | 135.3 | 138.9 |
+  | Setup calls (13) | 0.39 | 0.26 | 0.65 |
+  | Tracks and artists (`import.py`: both batches in one run, interleaved) | 96.8 | 498.6 | 595.4 |
+  | Albums (`albums.py`) | 7.2 | 4.0 | 11.2 |
+  | **Launch total** | **108.0** | **638.2** | **746.2** |
+  | A later release of the four rules realms (`deploy.sh --release`, 4 `Propose`, 4 `Ready`) | 1.4 | 56.8 | 58.2 |
+
+  All measured directly on the final realms. The whole launch catalog is 606.6 GNOT (104.0 of
+  fees, 502.6 of deposits). The cost per track stays flat as the catalog grows. `import.py
+  --dry-run` prints the figure first. Launching with the curated batch only (138 artists, 1,302
+  tracks, the 131 albums; no pointers) costs 49.5 spent / 255.9 locked = 305.4 GNOT, deploy and
+  setup included.
+- **Launch total:** about **746 GNOT** (139.5 deploy and setup, 606.6 catalog); ask for about 860
+  with a 15% margin (deposits vary by batch, the gas price can rise, a failed tx still pays).
+- **Operations:** the operator signs nothing on a schedule; admin calls (hide, verify) are
+  about 0.04 GNOT each: budget 5 GNOT a month.
 
 Both networks start from an empty `data` realm. The radio's flow record layout (`radio/meta
 "flow"`) changed during v1's development, so never point these realms at a `data` realm
@@ -125,11 +165,14 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 
 ## Onyx (onyx-1), step by step
 
-1. Toolchain: `~/.cache/gno-toolchains/onyx-v1.5.0/gno` (or `GNO=… GNOHOME=…`), and gnokey
-   with your key. Your address holds about 930 GNOT on onyx: enough.
-2. `tools/deploy/deploy.sh --dry-run onyx <key> nym-alexiscolin000`, then without `--dry-run`.
+1. Toolchain: `~/.cache/gno-toolchains/mainnet-v1.8.1/` (`gno`, `gnokey`; or `GNO=… GNOKEY=…`),
+   and your key in gnokey. Onyx runs v1.9.0-rc.2: `deploy.sh` refuses onyx without
+   `GNO=<rc.2's gno>` (or `GNO_TOOLCHAIN=<its folder>`), which lints with it. Your
+   address holds about 930 GNOT on onyx: enough.
+2. `GNO=<rc.2's gno> tools/deploy/deploy.sh --dry-run onyx <key> nym-alexiscolin000`, then without `--dry-run`.
    onyx's approver is automatic: each package is live seconds after its submission; one still
-   parked after 3 minutes failed its checks (the script says so).
+   parked after 3 minutes failed its checks (the script says so). Onyx has this done already:
+   the script now only says so; to bring new code there, see [Updating onyx](#updating-onyx).
 3. Setup calls ([After the realms are live](#after-the-realms-are-live)): through a gnomcp
    session (`gno_session_propose` with your address as master; you approve it once with your
    gnokey), or with gnokey or Adena directly.
@@ -137,7 +180,8 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 5. **One test concert, onyx only** (never on mainnet), to try tickets end to end: NFT, service
    fee, door code and check-in. The gnomcp agent key on the `testnet` profile plays the artist:
    1. agent key: `catalog.RegisterArtist("Testnet Band", "A test profile on onyx, not a real artist.")`;
-   2. you, as catalog admin: `catalog.Verify(<its id>, true)` (paid tickets need a verified artist);
+   2. you, as catalog admin: `catalog.Verify(<its id>, true)`, then 72 hours later anyone:
+      `catalog.FinalizeClaim(<its id>)` (paid tickets need a verified artist);
    3. agent key: `tickets.CreateEvent("Test concert (onyx)", "Testnet venue, Paris", "", "<a date a few weeks ahead> 20:00", "1", 50)`;
    4. buy a ticket from another account, show it at the door, and check it in from the agent key
       (the artist).
@@ -147,45 +191,121 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 6. Test every flow with **two or more accounts** (artist and listener, tips, picks, tickets,
    verification, sponsored picks) before mainnet.
 
+### Updating onyx
+
+Onyx runs release 1 with v2 in force, so new code reaches it as a new release of the four rules
+realms. The round-3 verification rehearsed it with v3 (a dry run against onyx, the calls on a
+local chain). Every call is yours (`<key>`) unless said otherwise; `gnokey` is mainnet's
+(`~/.cache/gno-toolchains/mainnet-v1.8.1/gnokey`).
+
+**What onyx runs (read 2026-12-16 on `https://rpc.onyx.testnets.gno.land`):** `radio/v2.PickRules()`
+starts with `1800` (one pick per station every 30 minutes, not an hour), and its data realm, deployed
+first and permanent, has `DELAY = 72 * 3600` (`vm/qeval data.DELAY`: 259200), a guardian replacement of
+2x DELAY and the owner handed over at once (`vm/qfile data/data.gno`): none of this round's `HANDOVER`
+or `Veto`. So build **onyx's v3 from `main` plus commit `1a51f97` only** (picks every 30 minutes),
+**not `e6675c2`** (the mainnet About page's 12 h):
+
+```sh
+git switch -c onyx-v3 main && git cherry-pick 1a51f97
+```
+
+From that branch the realms match onyx (the rules realms call nothing of the data realm that onyx's
+lacks). The app's About page follows `VITE_NETWORK` (`app/src/lib/network.ts` `releaseDelayHours`,
+`About.tsx`): an onyx build says releases "take over only 72 hours after they are all on chain" and
+that the owner replaces the guardian 144 hours after announcing it (onyx's data realm), a mainnet
+build 12 hours and the veto rules. The data realm is never redeployed on onyx; a fresh onyx deploy
+under another namespace would build a data realm from today's source (12 h, `HANDOVER`, `Veto`,
+`Endorse`): change `releaseDelayHours` and the About text with it before building its site. Deploy the
+onyx site from the same branch. `deploy.sh --release` refuses a release whose pick cooldown differs
+from the radio in force (it reads `PickRules()` on chain): a v3 from `main` alone (an hour) stops
+there with nothing submitted.
+
+1. `GNO=<rc.2's gno> tools/deploy/deploy.sh --dry-run --release v3 onyx <key> nym-alexiscolin000`
+   (rc.2's `gno` lints with `GNOROOT` set to its source), then without `--dry-run`: it submits
+   `catalog/v3`, `tickets/v3`, `radio/v3` and `home/v3`, each live seconds later, and prints
+   the four `Propose` calls.
+2. Send the four printed calls, as owner. The first:
+   `gnokey maketx call -pkgpath gno.land/r/nym-alexiscolin000/gnoradio/data -func Propose -args catalog -args gno.land/r/nym-alexiscolin000/gnoradio/catalog/v3 -gas-fee 30000ugnot -gas-wanted 20000000 -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 -broadcast <key>`,
+   then `radio`, `tickets` and `home`.
+3. `Ready` on each v3 realm (any key may):
+   `for r in catalog radio tickets home; do gnokey maketx call -pkgpath gno.land/r/nym-alexiscolin000/gnoradio/$r/v3 -func Ready -gas-fee 30000ugnot -gas-wanted 30000000 -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 -broadcast <key>; done`.
+   The last one emits `ReleaseReady` with `at`, also in `data.Writers()`.
+4. Wait **72 h**: onyx's data realm, deployed first, keeps 72 h (mainnet's 12 h). Meanwhile the
+   owner or the guardian can `Cancel()` it.
+5. On the onyx site: `VITE_RULES_VERSION=v3` and `VITE_RULES_FROM=<at>` (Netlify, scope All),
+   then redeploy it. (Setting them right after the `Ready` calls works too: the app switches
+   at `at` by itself.)
+6. The guardian to a second key (onyx's is still the owner):
+   `gnokey maketx call -pkgpath gno.land/r/nym-alexiscolin000/gnoradio/data -func GuardianOffer -args <second address> -gas-fee 30000ugnot -gas-wanted 30000000 -chainid onyx-1 -remote https://rpc.onyx.testnets.gno.land:443 -broadcast <key>`,
+   then the same with `-func GuardianAccept` and no `-args`, signed by the second key (give it a
+   little GNOT from faucet.gno.land first: a key that never received any is refused with "account …
+   does not exist").
+7. The track durations, as catalog admin: `tools/deploy/durations.py --dry-run onyx <key>
+   nym-alexiscolin000` (read 2026-12-16: 309 tracks to correct, about 22 GNOT of fees at most),
+   then without `--dry-run`; rerun until it finds nothing.
+
+`p/text` and `tickets/nft` are permanent on onyx (a package path is published once): the host
+check in `p/text` and the changes to the ticket NFTs never reach onyx, which keeps the versions
+it was deployed with. Mainnet gets them at its first deploy.
+
 ## Mainnet (gnoland-1), step by step
 
 Checked on 2026-10-08 (block 642,481):
 
-- **Approval is not automatic.** `vm:p:pkg_approvers` is one address,
-  `g1yaaa6rcp4ew5yjzdj4yms596wx2dtrj3a86704` (no registered name, no transactions yet,
-  4,465 GNOT). Each of the 12 packages waits for it in turn: ask the gno.land core team
+- **Approval is not automatic.** `vm:p:pkg_approvers` lists four addresses (read 2026-12-15:
+  `g1yaaa6rcp4ew5yjzdj4yms596wx2dtrj3a86704`, `g1aeddlftlfk27ret5rf750d7w5dume3kcsm8r8m`,
+  `g1ecsuj0q572jr0dhu29q9njtnmw03hyu7tyyvv6`, `g1manfred47kzduec920z88wfr64ylksmdcedlf5`); any one
+  of them enables a package. Each of the 12 packages waits for one in turn: ask the gno.land core team
   before deploying (the approver's operators, through the usual gno.land channels: GitHub
   `gnolang/gno` or the team), give them the namespace and the order above, and the lint and
   test results. One approval at a time means 12 round trips unless they batch: plan for days.
-- **Namespace.** `nym-alexiscolin000` is free on mainnet (`r/sys/users.IsNameTaken` false,
-  canonical form free, valid for `r/sys/namereg/v0`, registration price 0 and not paused).
-  Register it first: `gno.land/r/sys/namereg/v0.Register("nym-alexiscolin000")`, a direct call
-  from your key. Or deploy under your address instead
-  (`gno.land/r/g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq/gnoradio/...`, no registration), at
-  the cost of long URLs.
-- **Funds.** `g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq` does not exist on mainnet yet
-  (balance 0). Mainnet has no faucet: it needs about **105 GNOT** (deposits, submissions,
-  setup) before the first submission, plus what the launch catalog costs.
+- **Namespace.** `nym-alexiscolin000` is registered on mainnet to the owner,
+  `g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq` (read 2026-12-15:
+  `r/sys/users.ResolveName("nym-alexiscolin000")`): nothing to register. Check it again before
+  deploying; only that address may publish under `gno.land/{p,r}/nym-alexiscolin000/`.
+- **Funds.** `g1mpkp5lm8lwpm0pym4388836d009zfe4maxlqsq` holds 17.64 GNOT on mainnet (read
+  2026-12-16, sequence 5). Mainnet has no faucet: it needs about **140 GNOT** (deposits, submissions,
+  setup) before the first submission, plus what the launch catalog costs ([Costs](#costs)).
 - **Imports.** Every package GnoRadio imports outside its namespace is live on mainnet:
   `p/moul/txlink/v0`, `p/nt/bptree/v0`, `p/nt/grc721/v0`, `p/nt/markdown/sanitize/v0`,
   `r/sys/users`.
-- **Same VM as onyx.** Both chains run commit `e75fef82c`: what works on onyx works on
-  mainnet. `MsgRun` is allowlisted on both, so setup goes through calls, never `maketx run`.
+- **Not the same VM as onyx any more.** Mainnet runs gno v1.8.1, onyx v1.9.0-rc.2 (check
+  `UPGRADES.md` in gnolang/gno before relying on either). Since v1.8.1 the chains refuse a
+  transaction signed by a gnokey older than v1.7.1 ("non-canonical encoding … upgrade your
+  client"): the scripts sign with `~/.cache/gno-toolchains/mainnet-v1.8.1/gnokey`. rc.2 refuses
+  `cur` as an ordinary name (gno #6208); the realms no longer use it. `MsgRun` is allowlisted on
+  both, so setup goes through calls, never `maketx run`.
 - **gnomcp is read-only on mainnet**: no session. The setup calls go through gnokey (or Adena).
 
 0. **Merge the branch `mainnet-pick-30min` into `main` first** (`git merge mainnet-pick-30min`):
-   picks every 30 minutes and the About page's 12 h releases. It stays off `main` until then
-   because onyx's deployed realms keep 1 h and 72 h, and gnoradio.xyz (onyx) must say so.
-   Once merged, gnoradio.xyz moves to mainnet and onyx gets its own `onyx.gnoradio.xyz` site.
-1. Fund the address, register the name.
+   picks every 30 minutes and the About page's mainnet data realm (12 h releases, 72 h public
+   handovers the guardian can veto). Once merged, gnoradio.xyz moves to mainnet and onyx gets its
+   own `onyx.gnoradio.xyz` site, built from the `onyx-v3` branch ([Updating onyx](#updating-onyx):
+   `main` + `1a51f97`, whose About page describes onyx's data realm): pin the onyx site's Netlify
+   branch to it.
+1. Fund the owner address (the name is registered already), and give about **1 GNOT** to each other
+   key that signs: the second (guardian) key signs `GuardianAccept` and the admin key `AcceptAdmin`,
+   and a key that never received GNOT is refused with "account … does not exist". The robot key
+   signs nothing on chain (its signature travels inside the listener's transaction): it needs none.
 2. `tools/deploy/deploy.sh --dry-run mainnet <key> nym-alexiscolin000`, then without it. The
    script waits (polls every 30 s) and prints how to check a package
    (`gnokey query vm/qpkgmeta_json -data <path> -remote https://rpc.gno.land:443`: `inert` means
    parked) and the approval queue (`vm/qinertpaths`). Ctrl-C and run again later is fine.
-3. Setup calls with gnokey, guardian on its second key **before** opening.
-3b. Catalog: `tools/deploy/import.py --password-once mainnet <key> <ns>` for the curated batch, then
-   `tools/curate/pointers_batch.json`, then the albums: `tools/deploy/albums.py --password-once mainnet <key> <ns>`
-   (133 albums from `tools/curate/albums_batch.json`, about 23 GNOT; `--first 2` to check them first).
+3. Setup calls with gnokey, guardian on its second key first, in the block right after the deploy
+   and **before** announcing GnoRadio or importing the catalog: until then owner and guardian are
+   the deployer's one key, so every `Veto`, `Cancel`, `Pause` and `Endorse` is void against theft
+   of that key. `import.py` and
+   `albums.py` refuse to sign on mainnet while the guardian is empty or the owner (`--dry-run`
+   still prints the cost; `deploy.sh` says so at its end), and no promo can be funded until then.
+   A rerun skips what is on chain already, even a batch gnokey reported failed after it landed.
+3b. Catalog: `JAMENDO_CLIENT_ID=<the Jamendo client id> tools/curate/check_playable.py launch --fix`
+   (without it the Jamendo pointers cannot be resolved and the script stops) until it exits 0 (every file plays, every
+   duration is the file's: tools/curate/README.md), then
+   `tools/deploy/import.py --password-once mainnet <key> <ns>`: the curated batch and
+   `tools/curate/pointers_batch.json` in one run (a genre station plays its tracks in import
+   order, so the script interleaves their artists: never import the two batches one after the
+   other), then the albums: `tools/deploy/albums.py --password-once mainnet <key> <ns>`
+   (131 albums from `tools/curate/albums_batch.json`, about 11 GNOT; `--first 2` to check them first).
 4. Netlify site for mainnet, `VITE_NETWORK=mainnet`.
 
 ## Netlify
@@ -211,7 +331,17 @@ override the UI's and pin every site to one chain).
 | `JAMENDO_CLIENT_ID` | the Jamendo client id (devportal.jamendo.com), functions only | the same |
 
 Not used, keep them out of Netlify: Audius's bearer token (it acts for users; GnoRadio only
-reads) and any `VITE_AUDIUS_KEY` (the key stays server-side; plays use `app_name`).
+reads) and any `VITE_AUDIUS_KEY` (the key stays server-side; plays use `app_name`). Never put a
+secret in a `VITE_*` variable: the app reads each by name (`import.meta.env.VITE_<NAME>`, a test
+holds it to that), but a single whole read of `import.meta.env` would put every `VITE_*` of the
+build in the public bundle.
+
+Turn off **Project configuration > General > Powered by Netlify badge** on each site. On the free
+plan Netlify injects its script (`/.netlify/scripts/hud`) at the edge; the site's CSP refuses its
+inline script and style, so the badge never shows and every page logs two CSP errors. There is no
+`netlify.toml` key for it. If the setting is locked on the free plan, the errors are harmless. Where
+the badge does show (a deploy preview, or a CSP loosened one day), it sits fixed at the bottom right,
+over the phone's tab bar (Me, Contribute): one more reason to turn it off.
 
 The operator's values live in `app/.env.local` on the build machine (git-ignored, mode 600); the
 Netlify CLI can import them without printing them: `netlify link --id <site>`, then
@@ -222,7 +352,10 @@ and `VITE_GNORADIO_NS` per site, and check the names with `netlify env:list`.
 answer cross-origin requests), the RPC given to Adena and the gnoweb links
 (`app/src/lib/network.ts`); `VITE_RPC`, `VITE_CHAIN_ID`, `VITE_WALLET_RPC`, `VITE_GNOWEB` and
 `BOT_RPC` override one value each. On mainnet the network badge, the "test GNOT" lines and the
-testnet terms line disappear.
+testnet terms line disappear. A production build without `VITE_NETWORK` (or with another value
+than `dev`, `onyx`, `mainnet`) fails (`app/vite.config.ts`) instead of falling back to onyx, so the
+Netlify functions, deployed by the same build, never run without it either. `npm run check`
+builds for onyx unless `VITE_NETWORK` says otherwise (its unit tests run without it).
 
 With `VITE_POSTHOG_KEY` set, turn on **"Discard client IP data"** in the PostHog project settings: the
 Legal page says the IP address is discarded, and posthog-js has no client option for it.
@@ -231,10 +364,12 @@ Legal page says the IP address is discarded, and posthog-js has no client option
 
 - [ ] Every flow tested on onyx with several accounts.
 - [ ] Guardian on its own key (`Guardian()` shows the second address).
+- [ ] Admin of catalog, radio and tickets on its own key, and the admin events watched
+      ([Admin key and monitoring](#admin-key-and-monitoring)).
 - [ ] Robot keys set on both realms (`catalog.SetBot`, `radio.SetModBot`), private key only in Netlify.
 - [ ] The approver contacted and the 12 approvals planned.
-- [ ] Mainnet address funded: about 105 GNOT for the deploy, plus the launch catalog
-      (`import.py --dry-run` prints it; about 0.09 GNOT a track), name registered.
+- [ ] Mainnet address funded: about 140 GNOT for the deploy, plus the launch catalog
+      (`import.py --dry-run` prints it; about 0.12 GNOT a track, its artist included). The name is registered already.
 - [ ] PostHog project: Discard client IP data on (the Legal page says the IP is discarded).
 - [ ] Legal, blocking for a public launch: a private contact for notices and data requests
       (GDPR art. 13, DSA), the publisher's identity, SACEM/SPRE for the radio, an Audius API
@@ -249,9 +384,9 @@ then accepted) and can be renounced; an admin survives a new release of the rule
 
 | Role | Can | Cannot |
 |---|---|---|
-| **Admin** (catalog, radio, tickets) | moderate (hide, resolve reports, restore dedications, unmute), allow hosts, set the robot keys, the treasury, the service fee, the app URL and contact line; reassign an imported (curated or Audius) profile with `ResetOwner` + `AssignArtist`, which sends its future tips to the new wallet; pass the role on with `OfferAdmin` / `AcceptAdmin`, or `RenounceAdmin` | take a tip, ticket money or support already paid (they are paid out in the same transaction), reassign a profile an artist registered themselves, touch the artists' promo budgets, pause or replace the rules |
-| **Owner** (data realm) | propose a new release of the rules (it takes over 12 h after it is on chain and ready; onyx's data realm, deployed first, keeps 72 h), cancel it, pause and resume writes, pass the role on (`Offer` / `Accept`), renounce it, replace the guardian 24 h after announcing it (`GuardianReplace`) | write data, move anyone's money, skip the 12 h delay, change the guardian faster than 24 h |
-| **Guardian** (data realm) | pause writes (while there is an owner), cancel a release not yet in force, hand its role to another address (two steps), renounce it | propose, resume, change the owner, cancel the owner's `GuardianReplace`, write data, move money |
+| **Admin** (catalog, radio, tickets) | moderate (hide, resolve reports, restore dedications, unmute), allow hosts, set the robot keys, the treasury, the service fee, the app URL (each of these three takes over 72 h later; the admin or the guardian can cancel it until then) and contact line; reassign an imported (curated or Audius) profile with `ResetOwner` + `AssignArtist`, or verify an owned one with `Verify`: either opens its future tips to that wallet only after a public 72 h wait (a pending claim `FinalizeClaim` applies; the guardian or the admin can `CancelClaim` it); pass the role on with `OfferAdmin` / `AcceptAdmin`, or `RenounceAdmin` | take a tip, ticket money or support already paid (they are paid out in the same transaction), reassign a profile an artist registered themselves, touch the artists' promo budgets, pause or replace the rules |
+| **Owner** (data realm) | propose a new release of the rules (it takes over 12 h after it is on chain and ready; onyx's data realm, deployed first, keeps 72 h), cancel it, pause and resume writes, pass the role on (`Offer`, then `Accept` by the new owner 72 h later at the earliest), renounce it (`Offer(<data's own address>)`, then `Renounce` 72 h later at the earliest), replace the guardian 72 h after announcing it (`GuardianReplace`; 30 days after a guardian veto) | write data, move anyone's money, skip the 12 h delay, hand over its role or the guardian's faster than 72 h, overrule a veto other than by waiting 30 days |
+| **Guardian** (data realm) | pause writes (while there is an owner), cancel a release not yet in force, cancel a pending catalog claim (`catalog.CancelClaim`: a reassignment by a stolen admin key), veto a pending owner change, renounce or guardian replacement, naming its address (`Veto("owner", <to>)`, `Veto("guardian", <to>)`), endorse a pending owner change so the owner key can no longer withdraw or replace it (`Endorse(<to>)`), cancel a pending treasury, ticket fee or app link (`catalog.CancelTreasury`, `tickets.CancelServiceFee`, `home.CancelAppURL`), hand its role to another address (two steps), renounce it | propose, resume, change the owner, veto the replacement announced after its veto, write data, move money |
 
 Reads and promo withdrawals (`data.VaultWithdraw`, by the funder) keep working while
 anything is paused. A stolen admin key can hide content, point the robot keys elsewhere,
@@ -277,17 +412,64 @@ has both roles.
   another device, a gnokey key on an offline machine, or a hardware wallet. It is almost never
   used.
 
-At deploy both roles are the deployer's address. Move the guardian before GnoRadio holds sums
-that matter.
+At deploy both roles are the deployer's address. Move the guardian in the block right after the
+deploy, before announcing GnoRadio: until then a stolen deployer key holds both roles, and no veto,
+cancel or endorsement can stop it. In any case before GnoRadio holds sums
+that matter: until the guardian is a key apart from the owner, `catalog.FundPromo` is refused,
+so no promo budget can be funded.
 
 A stolen guardian key alone can keep pausing writes and cancelling releases (no money moves,
 reads and withdrawals go on), and can move the guardian role to the thief's own key, so the
 holder cannot hand it on any more. The owner's way out: `GuardianReplace(<fresh address>)` on
-`data`. The fresh address becomes guardian 24 h (twice the release delay) later, and the
-guardian cannot cancel it; meanwhile the owner resumes after each pause. The same call in a
-thief's hands (a stolen owner key) is public for that day, and its release then needs
-12 h more: 36 hours for funders to withdraw. `GuardianReplace("")` withdraws an announced
-replacement; `Writers()` shows it as `nextGuardian` and `guardianAt`.
+`data`. The fresh address becomes guardian 72 h later (`data.HANDOVER`), and the guardian can veto
+it (`Veto("guardian", <fresh address>)`) once: the owner then announces it again, and that one waits 30 days
+(`data.SLOW`) and cannot be vetoed; meanwhile the owner resumes after each pause. The same calls
+in a thief's hands (a stolen owner key) are public and vetoed by the guardian: handing the owner
+role over waits 72 h (`Offer`, then `Accept`), and so does renouncing it (`Offer` to the data
+realm's own address, then `Renounce`), a guardian replacement 72 h, then 30 days after a
+veto, while the guardian cancels each release the thief proposes and funders withdraw.
+`GuardianReplace("")` and `Offer(<owner>)` withdraw an announced change; `Writers()` shows them
+as `nextGuardian` / `guardianAt` / `guardianVetoable` and `pendingOwner` / `ownerAt` /
+`ownerEndorsed`, and the home page's banner says so with their dates. The guardian's `Veto`
+names the address it saw, so an offer swapped in just before is not vetoed by mistake: read
+`Writers()` again and veto that one.
+
+To move the owner role to a fresh key while the old one may be copied (the thief could
+re-offer within the 72 h and restart the clock each time): `Offer(<fresh address>)` from the
+owner key, check `Writers()` "pendingOwner", then `Endorse(<fresh address>)` from the guardian
+key. From then on the owner key's `Offer` is refused; 72 h after the offer the fresh key calls
+`Accept`. If another address shows up before the endorsement, veto it and offer again.
+
+### Admin key and monitoring
+
+Most admin calls act at once. Where money is concerned they wait 72 hours in public, and the
+guardian (or the admin) can cancel them meanwhile: `AssignArtist` (giving a profile) and
+`Verify(id, true)` (verifying an owned one) only record a pending claim, public on the moderation
+page, which `FinalizeClaim` then applies (`CancelClaim` drops it, a fresh import included; a
+robot key change, `SetBot`, voids them too); `SetTreasury`, `SetServiceFee` and `SetAppURL`
+record the new value, which takes over by itself 72 hours later (`CancelTreasury`,
+`CancelServiceFee`, `CancelAppURL` drop it). Admin handovers (`OfferAdmin` / `AcceptAdmin`) stay
+immediate: they give no power over money that is not delayed and cancellable. The defence is
+also operational:
+
+- **A key of its own.** The deployer is the admin, and it signs the launch catalog
+  (`import.py`, `albums.py`) with a password typed many times. Once the catalog is in,
+  `OfferAdmin(<admin address>)` on catalog, radio and tickets (home follows the catalog),
+  `AcceptAdmin()` from that key. Keep it off the everyday machine, apart from the owner and
+  guardian keys, and with no Quick actions session.
+- **Watch the admin's moves.** Each one emits an event: `TreasuryChanging`, `ServiceFeeChanging`,
+  `AppURLChanging` (each with its `at`), `OwnerReset`,
+  `ArtistClaimed`, `ClaimProposed` (an empty `proof` is the admin's: `AssignArtist` or `Verify`), `BotSet` (catalog), `RoleOffered`/`RoleChanged` (each realm's admin). Poll them
+  from an indexer, or at least read the state daily:
+  `gnokey query vm/qeval -data 'gno.land/r/<ns>/gnoradio/catalog/v1.TreasuryNext()' -remote https://rpc.gno.land:443`
+  (`("" address) (0 int64)` when nothing is pending), `tickets/v1.FeesJSON()`, `home/v1.AppURLNext()`
+  and `catalog/v1.Admin()`; the owner and guardian changes in `data.Writers()`. Every 72 h
+  delay is the same, so one check every day or two catches each of them in time.
+- **If it moves unexpectedly:** the guardian pauses every role (`data.Pause("", true)`): no
+  tip, support or ticket goes through a paused role; it cancels a pending reassignment or moderator verification with
+  `catalog.CancelClaim(<artist id>)`. Then, as admin from a safe key if you still hold it, undo
+  it (`ResetOwner`), the guardian cancels a pending treasury, fee or app link (`CancelTreasury`,
+  `CancelServiceFee`, `CancelAppURL`), and move the role.
 
 ### Moving the guardian to the second key
 
@@ -301,31 +483,91 @@ only call on the role is the slow `GuardianReplace` above.
 
 ## After the realms are live
 
+0. Move the guardian to its own key ([below](#moving-the-guardian-to-the-second-key)) first:
+   the catalog tools refuse mainnet until it is done.
 1. Robot keys: `catalog.SetBot` and `radio.SetModBot` with the robot's public key (the private
    one only in Netlify, `BOT_SIGNING_KEY`; [VERIFICATION.md](VERIFICATION.md)).
 2. `catalog.SetTreasury`: skipped for the free, non-commercial launch (no treasury by default;
    see [Launch policy](#launch-policy-free-and-non-commercial)). Without one, support is refused.
 3. `catalog.AllowHost("archive.org", true)` if it is not allowed yet (`HostAllowed`), and any
    other https host the catalog uses.
-4. `home.SetAppURL` to the app's public URL, so gnoweb links to the app and its Legal page;
+4. `home.SetAppURL` to the app's public URL, so gnoweb links to the app and its Legal page (it
+   takes over 72 hours later, the first time too, and the home page says so meanwhile: set it
+   right after the deploy);
    `home.SetContact` for the contact line on the rights-notice page.
 5. `tickets.SetServiceFee` (ugnot, 10 GNOT at most): skipped for the free launch (fee 0 by default).
-6. Launch catalog: build `tools/curate/import_batch.json` (`curate.py batch`), then
-   `tools/deploy/import.py [--dry-run] <onyx|mainnet> <key> nym-alexiscolin000` as the catalog
-   admin. It creates the missing artists, then calls `radio.ImportTracks` per 25 tracks (each joins
+6. Launch catalog: build `tools/curate/import_batch.json` (`curate.py batch`), check it with
+   `tools/curate/check_playable.py launch --fix` (a duration longer than its file is dead air on
+   the radio), then `tools/deploy/import.py [--dry-run] <onyx|mainnet> <key> nym-alexiscolin000` as the catalog
+   admin. It imports `import_batch.json` and `pointers_batch.json` in one run, in an order that
+   spreads each genre's artists over its station (a station plays its tracks in import order). It creates the missing artists, then calls `radio.ImportTracks` per 25 tracks (each joins
    its genre station in the same transaction, so nothing waits for `Sync`; imports skip New this week), prints the cost first and
    resumes where it stopped (`import_done.<net>.<namespace>.json` next to the batch: one per network and namespace). GnoRadio runs no robot that transacts: after
    the launch, artists' publications pay for their own stations.
 7. Netlify: the variables in [Netlify](#netlify), scope "All". Without `VITE_GNORADIO_NS`
    there, the link previews query `gno.land/r/gnoradio/...` and fall back to the default card.
-8. Move the guardian to its own key (above).
+8. Move the catalog, radio and tickets admin to its own key once the catalog is in
+   ([Admin key and monitoring](#admin-key-and-monitoring)).
 9. Audius and Jamendo keys (`AUDIUS_API_KEY`, `JAMENDO_CLIENT_ID`) in Netlify, functions only (table above). `JAMENDO_CLIENT_ID` is mandatory once Jamendo pointers are imported: without it they stay unnamed and silent (Audius pointers are still named).
 10. Before the public launch: a private contact for notices and data requests (GDPR art. 13, DSA), shown on the Legal page.
+
+### The setup calls, as commands
+
+Mainnet, with mainnet's gnokey (`<owner key>`, `<second key>`, `<admin key>` are gnokey key
+names; at deploy the owner key is also the admin, and stays it until step 8: sign steps 0-4
+with `<owner key>`). For onyx: `-chainid onyx-1 -remote
+https://rpc.onyx.testnets.gno.land:443`. Each call used 5-17M gas and locked under 0.09 GNOT
+in the rehearsal (2026-12-15); the fee is for 30M gas at 1 ugnot per 1,000 gas (if a call is
+refused for its fee, read the live price with `gnokey query auth/gasprice -remote …` and raise
+`-gas-fee`). Use the realms the data realm names: `v1` at launch, `data.Writer("catalog")`
+after a release. The block runs as is in bash and zsh; pasted into an interactive zsh, run
+`setopt interactive_comments` first, or zsh reads the `#` lines as commands.
+
+```sh
+GNOKEY=~/.cache/gno-toolchains/mainnet-v1.8.1/gnokey
+R=gno.land/r/nym-alexiscolin000/gnoradio
+# an array, so that bash and zsh both pass each flag as its own word
+TX=(-gas-fee 30000ugnot -gas-wanted 30000000 -max-deposit 1000000ugnot -chainid gnoland-1 -remote https://rpc.gno.land:443 -broadcast)
+
+# Each signing key needs GNOT first ("account … does not exist" otherwise): about 1 GNOT each
+for a in <second address> <admin address>; do $GNOKEY maketx send -to $a -send 1000000ugnot -gas-fee 10000ugnot -gas-wanted 10000000 -chainid gnoland-1 -remote https://rpc.gno.land:443 -broadcast <owner key>; done
+
+# 0. Guardian to the second key, then check
+$GNOKEY maketx call -pkgpath $R/data -func GuardianOffer -args <second address> "${TX[@]}" <owner key>
+$GNOKEY maketx call -pkgpath $R/data -func GuardianAccept "${TX[@]}" <second key>
+$GNOKEY query vm/qeval -data "$R/data.Guardian()" -remote https://rpc.gno.land:443
+
+# 1. Robot key: a fresh Ed25519 seed (32 bytes, 64 hex) per chain, in a file only you can read,
+#    never printed and never committed; then its public key (64 hex, public) to both realms
+(umask 077; node -e 'console.log("BOT_SIGNING_KEY=" + require("crypto").randomBytes(32).toString("hex"))' > bot-mainnet.env)
+BOT_PUB=$(node -e 'const c = require("crypto"), s = require("fs").readFileSync(process.argv[1], "utf8").split("=")[1].trim(); console.log(c.createPublicKey(c.createPrivateKey({key: Buffer.from("302e020100300506032b657004220420" + s, "hex"), format: "der", type: "pkcs8"})).export({format: "der", type: "spki"}).subarray(-32).toString("hex"))' bot-mainnet.env)
+$GNOKEY maketx call -pkgpath $R/catalog/v1 -func SetBot -args $BOT_PUB "${TX[@]}" <owner key>
+$GNOKEY maketx call -pkgpath $R/radio/v1 -func SetModBot -args $BOT_PUB "${TX[@]}" <owner key>
+netlify link --id <mainnet site id> && netlify env:import bot-mainnet.env   # then keep the file offline or delete it
+
+# 3. archive.org, if HostAllowed says false
+$GNOKEY query vm/qeval -data "$R/catalog/v1.HostAllowed(\"archive.org\")" -remote https://rpc.gno.land:443
+$GNOKEY maketx call -pkgpath $R/catalog/v1 -func AllowHost -args archive.org -args true "${TX[@]}" <owner key>
+
+# 4. App link and contact line on gnoweb
+$GNOKEY maketx call -pkgpath $R/home/v1 -func SetAppURL -args https://<the app's domain> "${TX[@]}" <owner key>
+$GNOKEY maketx call -pkgpath $R/home/v1 -func SetContact -args "<contact line, 120 characters at most>" "${TX[@]}" <owner key>
+
+# 8. Admin to its own key, once the catalog is in (home follows the catalog)
+for r in catalog radio tickets; do $GNOKEY maketx call -pkgpath $R/$r/v1 -func OfferAdmin -args <admin address> "${TX[@]}" <owner key>; done
+for r in catalog radio tickets; do $GNOKEY maketx call -pkgpath $R/$r/v1 -func AcceptAdmin "${TX[@]}" <admin key>; done
+```
+
+The seed is what `app/netlify/bot.ts` reads (`BOT_SIGNING_KEY`, 64 hex); the public key line
+above derives it the way `bot.ts` signs (PKCS#8 around the seed). `SetBot` voids pending claims
+signed with an earlier key and refuses the key it already has.
 
 ## Upgrading the rules later
 
 1. Deploy the new rules realms (`catalog/v2`, `radio/v2`, `tickets/v2`, `home/v2`) under the
-   same namespace. Their `gnomod.toml` must have no `private` and no `replace`: a private
+   same namespace. Release the four together, always: they call each other by path (radio's
+   `TipOnAir` calls `catalog/v1` statically, home reads all three), so a release of one alone
+   leaves the others calling a retired writer, which `data` refuses. Their `gnomod.toml` must have no `private` and no `replace`: a private
    package can be re-uploaded after the delay (checked on a v1.5.0 gnodev: a second
    `addpkg` of a `private = true` realm replaced its code; a normal one is refused with
    `PkgExistError`). Check it on gnoweb's source view before `Propose`, and again before
@@ -338,7 +580,8 @@ only call on the role is the slow `GuardianReplace` above.
    redeploy it: the app talks to the old realms until `at`, then to the new ones on its own
    (`app/src/lib/realms.ts`).
    `tools/deploy/deploy.sh --release v2 <net> <key> <ns>` deploys the four realms and prints
-   the `Propose` calls; anyone then calls `Ready` on each of them.
+   the `Propose` calls; anyone then calls `Ready` on each of them. On onyx, step by step:
+   [Updating onyx](#updating-onyx).
 4. During those 12 h anyone can read the new code on gnoweb; the owner or the guardian can
    `Cancel()` it.
 
@@ -346,11 +589,13 @@ only call on the role is the slow `GuardianReplace` above.
 
 - Bug in the rules: owner or guardian `Pause("", true)` (every role) or `Pause("<role>", true)`;
   the owner resumes with `Pause(..., false)` once fixed, or proposes a fixed release.
-- Owner key stolen: the guardian pauses and cancels any release the thief proposes, then you
-  move what you can; a new owner can only be set by the current owner (`Offer` / `Accept`).
-  If the thief calls `GuardianReplace`, the guardian keeps that up for the 24 h it takes;
-  tell funders to withdraw their promo budgets.
-- Guardian key stolen: as owner, `GuardianReplace(<fresh key>)`, and resume after each pause
-  until it takes over 24 h later.
-- `Renounce()` makes the rules permanent for good: no release, no pause, ever. Only for a
+- Owner key stolen: the guardian pauses and cancels any release the thief proposes and vetoes
+  its owner change or renounce (`Veto("owner", <to>)`) and its first guardian replacement
+  (`Veto("guardian", <to>)`); a second replacement then waits 30 days and cannot be vetoed:
+  meanwhile keep cancelling, tell funders to withdraw their promo budgets, and move the owner
+  role to a fresh key with the guardian's `Endorse` (above).
+- Guardian key stolen: as owner, `GuardianReplace(<fresh key>)` (72 h; if the thief vetoes it,
+  announce it again: 30 days, unvetoable), and resume after each pause until it takes over.
+- `Offer(<data's own address>)`, then `Renounce()` 72 h later, makes the rules permanent for
+  good: no release, no pause, ever (the guardian can veto it meanwhile). Only for a
   GnoRadio meant to run on its own forever.

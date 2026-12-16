@@ -29,7 +29,7 @@ type Env = Readonly<Partial<Record<"VITE_NETWORK" | "VITE_RPC" | "VITE_CHAIN_ID"
 /** endpoints resolves the preset, then the per-value overrides. fallback: the network when VITE_NETWORK is unset. */
 export function endpoints(env: Env, fallback: Network, host = "127.0.0.1"): Endpoints {
   const want = env.VITE_NETWORK;
-  const network: Network = want === "dev" || want === "onyx" || want === "mainnet" ? want : fallback;
+  const network: Network = isNetwork(want) ? want : fallback;
   const p = network === "dev"
     ? { chainId: "dev", rpc: "/rpc", walletRpc: `http://${host}:27157`, gnoweb: `http://${host}:8911` }
     : { ...PUBLIC[network], walletRpc: PUBLIC[network].rpc };
@@ -41,6 +41,22 @@ export function endpoints(env: Env, fallback: Network, host = "127.0.0.1"): Endp
     gnoweb: set(env.VITE_GNOWEB) ?? p.gnoweb,
   };
 }
+
+/**
+ * concertsOn says whether this network's build shows concerts and tickets: off on mainnet until the
+ * tickets release with escrow (docs/DEPLOY.md), on elsewhere. The tickets realms stay deployed either way.
+ */
+export const concertsOn = (network: string | undefined): boolean => network !== "mainnet";
+
+/** isNetwork: VITE_NETWORK names a preset; a production build refuses anything else (vite.config.ts), so it never falls back to onyx. */
+export const isNetwork = (v: string | undefined): v is Network => v === "dev" || v === "onyx" || v === "mainnet";
+
+/**
+ * releaseDelayHours is data.DELAY of the network's data realm, in hours: a ready release takes over that long after.
+ * The data realm is never replaced, so it is the value it was deployed with: onyx's (deployed first) keeps 72 h;
+ * mainnet and a devnet run today's source, 12 h. Same switch as the endpoints, so a build cannot mix them.
+ */
+export const releaseDelayHours = (network: Network): number => (network === "onyx" ? 72 : 12);
 
 /** serverRPC is the RPC netlify/ reads: the site's VITE_WALLET_RPC, else its network's (onyx when unset). */
 export const serverRPC = (): string =>

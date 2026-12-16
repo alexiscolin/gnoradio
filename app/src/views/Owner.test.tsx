@@ -107,6 +107,8 @@ describe("Me tickets", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/lower case/);
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Give ticket" }).disabled).toBe(true);
     fireEvent.change(input, { target: { value: OTHER } });
+    // D15: a realm's address looks like a wallet's; the giver is told before signing.
+    expect(screen.getByText(/Wallet addresses only/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Give ticket" }));
     expect(a.giveTicket).toHaveBeenCalledWith(7, OTHER, expect.any(Function));
   });

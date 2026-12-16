@@ -40,6 +40,7 @@ func TestDropSlotAndUnqueue(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("dropartist")))
 	catalog.RegisterArtist(cross(cur), "Drop Artist", "")
 	a := publish(cur, "Drop A", 6, "1:00")
+	publish(cur, "Drop next", 6, "1:00") // plays after A: a pick of it is refused
 	b := publish(cur, "Drop B", 6, "1:00")
 	Sync(cross(cur), 50)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("droplistener")))
@@ -61,6 +62,10 @@ func TestDropSlotAndUnqueue(cur realm, t *testing.T) {
 // Y6: one queue per station every 30 minutes per wallet, and at most 2 hours ahead.
 func TestQueueCooldownAndAirtimeCap(cur realm, t *testing.T) {
 	reset(cur)
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("onairartist")))
+	catalog.RegisterArtist(cross(cur), "On Air Artist", "")
+	publish(cur, "On air", 8, "19:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 8, "19:00") // and this one next: a pick of it is refused too
 	var ids []int
 	for i := 0; i < 10; i++ {
 		testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("longartist" + text.Itoa(i))))

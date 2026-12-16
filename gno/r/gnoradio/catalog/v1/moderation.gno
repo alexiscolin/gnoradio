@@ -208,9 +208,21 @@ func HideSource(cur realm, kind string, from, count int, reason string) int {
 
 // HideOwn hides or shows again the caller's own track, album or artist
 // profile ("artist", with the profile's id). The artist can show again only
-// what they hid themselves: what the moderator hid stays hidden.
+// what they hid themselves: what the moderator hid stays hidden. A track's
+// station slots change on the next radio.Refresh: radio.HideOwnTrack does
+// both in one transaction.
 func HideOwn(cur realm, kind string, id int, hidden bool) {
-	caller := userCaller(cur)
+	hideOwn(cur, userCaller(cur), kind, id, hidden)
+}
+
+// HideOwnFor is HideOwn for the radio realm, which passes its caller
+// (radio.HideOwnTrack).
+func HideOwnFor(cur realm, caller address, kind string, id int, hidden bool) {
+	onlyRadio(cur)
+	hideOwn(cur, caller, kind, id, hidden)
+}
+
+func hideOwn(cur realm, caller address, kind string, id int, hidden bool) {
 	noPayment()
 	t := rd()
 	a := getArtist(t, artistOf(t, caller))
@@ -279,19 +291,35 @@ func HiddenNote(kind string, id int) string {
 	return "Removed by moderation: " + reason
 }
 
-// Verify marks an artist whose identity was checked off-chain.
+// Verify(id, true) verifies an owned artist whose identity was checked
+// off-chain, never at once: like AssignArtist it is a pending claim to the
+// profile's owner, public for claimDelay, that FinalizeClaim applies and the
+// admin or the data realm's guardian can cancel (CancelClaim). Otherwise a
+// stolen admin key could hide a claimed artist, release its name, register
+// it from its own wallet and verify the copy in one block. An unowned
+// profile goes through AssignArtist. Verify(id, false) removes the
+// verification (and any pending claim) at once. Admin only.
 func Verify(cur realm, artistID int, verified bool) {
 	onlyAdmin(cur)
 	t := rd()
 	a := mustArtist(t, artistID)
-	a.Verified = verified
-	putArtist(t, a)
-	t.del(cClaims, store.Pad(artistID)) // settled by the admin either way
-	if !verified {
-		t.del(cProofs, store.Pad(artistID))
+	if verified {
+		if a.Owner == "" {
+			panic("catalog: this profile has no owner yet: AssignArtist hands it to a wallet")
+		}
+		mustClaimable(t, a, a.Owner)
+		_, gen := botKey(t)
+		t.set(cClaims, store.Pad(a.ID), store.Rec(a.Owner.String(), "", text.Itoa64(now()), text.Itoa(gen)))
+		save(cur, t)
+		emitEvent("ClaimProposed", "artist", text.Itoa(a.ID), "to", a.Owner.String(), "proof", "")
+		return
 	}
+	a.Verified = false
+	putArtist(t, a)
+	t.del(cClaims, store.Pad(artistID))
+	t.del(cProofs, store.Pad(artistID))
 	save(cur, t)
-	emitEvent("Verified", "artist", text.Itoa(artistID), "verified", strconv.FormatBool(verified))
+	emitEvent("Verified", "artist", text.Itoa(artistID), "verified", "false")
 }
 
 // AllowHost adds or removes an https host that audio and covers may use.

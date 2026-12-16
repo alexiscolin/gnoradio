@@ -6,12 +6,13 @@ import { tracksOf } from "../lib/catalog";
 import { clock, gnot, hostOf, licenseLabel, licenseURL, plural, shortAddr } from "../lib/format";
 import { REALMS, qeval, unquote } from "../lib/gno";
 import type { Artist, Catalog, ConcertEvent, Navigate, OwnedTicket } from "../lib/types";
-import { CHECK_IN, type ConcertFilter, NO_FILTER, REFUND, REFUND_SHORT, almostFull, byMonth, cities, filterConcerts } from "../lib/concerts";
+import { CHECK_IN, type ConcertFilter, NO_FILTER, REFUND, REFUND_SHORT, almostFull, byMonth, canBuyMore, cities, filterConcerts, ticketQuote, ticketStatus } from "../lib/concerts";
+import { feeFor, gasFor, holderAddress } from "../lib/gnokey";
 import { loadTicketsOf, useEvents } from "../lib/community";
 import { useFees } from "../lib/fees";
 import { codeURL, eventPage, gnowebOf, txURL } from "../lib/links";
 import { EditTrackForm, PlaylistForm } from "./Contribute";
-import type { Actions } from "../player/useActions";
+import { type Actions, UNCONFIRMED } from "../player/useActions";
 import type { Saved } from "../lib/saved";
 import type { Player } from "../player/usePlayer";
 import { PlayButton } from "../components/PlayButton";
@@ -207,7 +208,7 @@ function concertTime(start: number): readonly [string, string] {
 }
 
 /** ConcertTicket is one black stub: cover, seats, buy, a listen-first link; a red stamp once sold out. */
-function ConcertTicket({ e, cat, go, player, actions, me }: { readonly e: ConcertEvent; readonly cat: Catalog; readonly go: Navigate; readonly player: Player; readonly actions: Actions; readonly me: string }) {
+function ConcertTicket({ e, cat, go, player, actions, me, more }: { readonly e: ConcertEvent; readonly cat: Catalog; readonly go: Navigate; readonly player: Player; readonly actions: Actions; readonly me: string; readonly more: boolean }) {
   const artist = cat.artists.get(e.artist);
   const tracks = tracksOf(cat, artist?.tracks ?? []);
   const { allDead } = usePlayable(tracks);
@@ -216,6 +217,8 @@ function ConcertTicket({ e, cat, go, player, actions, me }: { readonly e: Concer
   const soldOut = e.sold >= e.capacity && !e.cancelled;
   const almost = almostFull(e);
   const [at, mine] = concertTime(e.start);
+  const open = !soldOut && !e.cancelled && !locked && more;
+  const recheck = actions.unconfirmed[`buy:${String(e.id)}`]; // a purchase the chain could not confirm: Buy waits for it
   return (
     <article className={`ticket${soldOut ? " sold" : ""}`}>
       <div>
@@ -227,16 +230,21 @@ function ConcertTicket({ e, cat, go, player, actions, me }: { readonly e: Concer
           <a className="small ticket-chain" href={eventPage(e.id)} target="_blank" rel="noreferrer" aria-label={`View ${e.title} on gno.land, opens a new tab`}>On gno.land <Icon name="external" size={12} className="nudge-out" /></a>
         </span>
         {almost && <span className="almost">{almost}</span>}
+        {open && (
+          <span id={`quote-${String(e.id)}`} className="small refund-note" title={e.price > 0 ? REFUND : undefined}>
+            {ticketQuote(e.price, fee, feeFor(gasFor("BuyTicket")))}{e.price > 0 && ` ${REFUND_SHORT}`}
+          </span>
+        )}
         <div className="ticket-acts">
           {!soldOut && (
-            <button className="cta yellow" disabled={e.cancelled || locked} title={locked ? "Paid tickets open once the artist verifies their profile" : undefined} onClick={() => { actions.buyTicket(e); }}>
-              {e.cancelled ? "Cancelled" : locked ? "Artist not verified yet" : e.price > 0 ? `Buy · ${gnot(e.price)}${fee ? ` + ${gnot(fee)} fee` : ""}` : "Get a free ticket"}
+            <button className="cta yellow" disabled={!open || actions.pending === `buy:${String(e.id)}` || recheck !== undefined} title={locked ? "Paid tickets open once the artist verifies their profile" : undefined} aria-describedby={open ? `quote-${String(e.id)}` : undefined} onClick={() => { actions.buyTicket(e); }}>
+              {e.cancelled ? "Cancelled" : locked ? "Artist not verified yet" : !more ? (e.price > 0 ? "You hold 4 tickets, the most" : "You have your free ticket") : e.price > 0 ? `Buy · ${gnot(e.price)}${fee ? ` + ${gnot(fee)} fee` : ""}` : "Get a free ticket"}
             </button>
           )}
+          {recheck && <span className="small" role="status">{UNCONFIRMED} <button className="link light" onClick={recheck}>Check again</button></span>}
           {tracks.length > 0 && !allDead && <button className="listen" onClick={() => { player.playList(tracks.map((t) => t.id), 0); }}><Icon name="play" size={12} /> Listen before you go</button>}
           {artist && me !== "" && artist.owner === me && !e.cancelled && <CancelConcert e={e} actions={actions} />}
         </div>
-        {e.price > 0 && !soldOut && !e.cancelled && <span className="small refund-note" title={REFUND}>{REFUND_SHORT}</span>}
       </div>
       <div className="stub">
         {tracks[0] && <Cover t={tracks[0]} size="52px" />}
@@ -260,14 +268,15 @@ export function CancelConcert({ e, actions }: { readonly e: ConcertEvent; readon
 export function Concerts({ cat, go, player, actions }: { readonly cat: Catalog; readonly go: Navigate; readonly player: Player; readonly actions: Actions }) {
   const fees = useFees().ticketFee;
   const [f, setF] = useState<ConcertFilter>(NO_FILTER);
-  const s = actions.wallet.state;
-  const address = s.status === "connected" || s.status === "wrong-network" ? s.address : "";
+  const address = holderAddress(walletOf(actions), actions.wallet.signer);
   const [mine, setMine] = useState<readonly OwnedTicket[]>([]);
   const myEvents = useEvents(cat, mine.map((tk) => tk.event));
+  useEffect(() => { setMine([]); }, [address]);
+  // Read again once a transaction settles (pending back to "") or the listings refresh (after a gnokey
+  // purchase), so a new ticket shows and counts toward the limit.
   useEffect(() => {
-    setMine([]);
-    if (address) loadTicketsOf(address).then(setMine, () => { setMine([]); });
-  }, [address]);
+    if (address && actions.pending === "") loadTicketsOf(address).then(setMine, () => { setMine([]); });
+  }, [address, actions.pending, cat.events]);
   const isArtist = address !== "" && [...cat.artists.values()].some((a) => a.owner === address);
   const shown = filterConcerts(cat.events, f, (id) => cat.artists.get(id)?.name ?? "", Date.now() / 1000);
   const set = (p: Partial<ConcertFilter>) => { setF({ ...f, ...p }); };
@@ -276,7 +285,7 @@ export function Concerts({ cat, go, player, actions }: { readonly cat: Catalog; 
   );
   return (
     <section className="concerts-page">
-      <Head a="Concerts" b="& tickets" note={`The ticket price goes 100% to the artist${fees ? "; a service fee is added" : ""}.`} />
+      <Head h1 a="Concerts" b="& tickets" note={`The ticket price goes 100% to the artist${fees ? "; a service fee is added" : ""}.`} />
       {cat.events.length === 0 ? (
         <Empty text="No concert announced yet.">
           <a className="cta" href={txURL("tickets", "CreateEvent")} target="_blank" rel="noreferrer">Announce yours <Icon name="external" size={14} className="nudge-out" /></a>
@@ -293,7 +302,7 @@ export function Concerts({ cat, go, player, actions }: { readonly cat: Catalog; 
                   return (
                     <div key={tk.id} className="my-ticket">
                       <Shape g={tk.attended ? "circle" : "square"} size={10} />
-                      <span><b>{e?.title ?? `Concert ${String(tk.event)}`}</b><span className="muted small">{e ? concertTime(e.start)[0] : ""} · #{tk.serial} · {tk.attended ? "Checked in" : "Valid"}</span></span>
+                      <span><b>{e?.title ?? `Concert ${String(tk.event)}`}</b><span className="muted small">{e ? concertTime(e.start)[0] : ""} · #{tk.serial} · {ticketStatus(tk, e, Date.now() / 1000)}</span></span>
                     </div>
                   );
                 })}
@@ -327,7 +336,7 @@ export function Concerts({ cat, go, player, actions }: { readonly cat: Catalog; 
             {byMonth(shown).map((g) => (
               <div key={g.month} className="tickets">
                 <h3 className="month">{g.month}</h3>
-                {g.events.map((e) => <ConcertTicket key={e.id} e={e} cat={cat} go={go} player={player} actions={actions} me={address} />)}
+                {g.events.map((e) => <ConcertTicket key={e.id} e={e} cat={cat} go={go} player={player} actions={actions} me={address} more={canBuyMore(e, mine)} />)}
               </div>
             ))}
           </div>

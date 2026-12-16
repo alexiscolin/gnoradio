@@ -57,7 +57,9 @@ func TestDedicationsFull(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("full_artist")))
 	catalog.RegisterArtist(cross(cur), "Full Artist", "")
-	a, b := publish(cur, "Full A", 5, "3:00"), publish(cur, "Full B", 5, "3:00")
+	publish(cur, "Full A", 5, "3:00")    // on air now: a pick of it is refused
+	publish(cur, "Full next", 5, "3:00") // and this one next: a pick of it is refused too
+	b := publish(cur, "Full B", 5, "3:00")
 	ts := now()
 	edit(cur, func(t *tx) {
 		st := t.station(5)
@@ -68,7 +70,7 @@ func TestDedicationsFull(cur realm, t *testing.T) {
 		st.picks, st.dirty = st.picks+fill, true
 	})
 	testing.SetRealm(testing.NewCodeRealm(self))
-	uassert.PanicsContains(t, cur, "dedications are full", func() { queue(cur, alice, 5, a, false, false, "for everyone listening tonight", 0) })
+	uassert.PanicsContains(t, cur, "dedications are full", func() { queue(cur, alice, 5, b, false, false, "for everyone listening tonight", 0) })
 	testing.SetRealm(testing.NewUserRealm(bob))
 	Queue(cross(cur), 5, b)
 }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Crumbs, Who } from "../components/common";
 import { Shape } from "../components/Shapes";
-import { OPENS_BEFORE, PRESENT_WINDOW, doorCode, loadPresentedAt, loadTicket, loadTicketOwner, useEvents } from "../lib/community";
+import { OPENS_BEFORE, PRESENT_WINDOW, doorCode, loadDoorStaff, loadPresentedAt, loadTicket, loadTicketOwner, useEvents } from "../lib/community";
+import { holderAddress } from "../lib/gnokey";
 import { useNames } from "../lib/names";
 import type { Catalog, Navigate, OwnedTicket } from "../lib/types";
 import type { Actions } from "../player/useActions";
@@ -12,7 +13,7 @@ const OVER_AFTER = 12 * 3600;
 /**
  * DoorView is what the artist sees after scanning a ticket's QR at the door:
  * whose ticket it is, whether it was used, whether its holder presented it, and
- * Check in (tickets.CheckIn, the concert's artist only). The QR is built from
+ * Check in (tickets.CheckIn: the concert's artist or its door staff, offered only to them). The QR is built from
  * public data, so anyone could make one: what proves the person at the door
  * holds the ticket is tickets.Present, signed by the holder's wallet within the
  * last 10 minutes with the door code this page shows after the scan (Show at
@@ -48,6 +49,13 @@ export function DoorView({ cat, go, ticket, holder, actions }: { readonly cat: C
 
   // The ticket's own concert, read when it is not in the upcoming list (cancelled, past): until then nothing reads as valid.
   const e = useEvents(cat, tk ? [tk.event] : []).get(tk?.event ?? 0);
+  // Who may check in: this concert's artist and the door staff they named (tickets.CheckIn refuses anyone else).
+  const [staff, setStaff] = useState<readonly string[] | null>(null);
+  useEffect(() => { if (tk) loadDoorStaff(tk.event).then(setStaff, () => { setStaff([]); }); }, [tk]);
+  const s = actions.wallet.state;
+  const me = holderAddress(s.status === "connected" || s.status === "wrong-network" ? s.address : "", actions.wallet.signer);
+  const artistOwner = e ? cat.artists.get(e.artist)?.owner ?? "" : "";
+  const door = me !== "" && (me === artistOwner || (staff ?? []).includes(me));
   const now = Date.now() / 1000;
   const ago = Math.floor((now - presented) / 60);
   const who = owner ? show(owner) : "";
@@ -79,13 +87,14 @@ export function DoorView({ cat, go, ticket, holder, actions }: { readonly cat: C
       </div>
       {!ok && glyph === "quarter" && owner !== null && <p className="door-code" aria-label={`Door code ${code}`}>Door code <b className="mono">{code}</b></p>}
       <p className={ok ? "door-ok" : "pick-blocked"} role="status">{verdict}</p>
-      {ok && (
+      {ok && !door && <p className="small" role="note">Only this concert's artist or its door staff can check tickets in: open this page with one of their wallets connected.</p>}
+      {ok && door && (
         <button className="cta" disabled={actions.pending !== ""} onClick={() => { actions.checkIn(ticket, code, load); }}>
           {actions.pending === "Check in" ? "Checking in…" : "Check in"}
         </button>
       )}
       {waiting && <button className="cta ghost" onClick={load}>Check again</button>}
-      <p className="muted small">The holder taps Show at the door on their phone, enters the door code shown here and signs it: that proves the wallet is theirs, for 10 minutes. A copied QR gets another code, so it cannot use their signature. Match the name shown here. Only the concert's artist can check tickets in, from 12 hours before the start. It is a public transaction; the holder gets the "I was there" stamp.</p>
+      <p className="muted small">The holder taps Show at the door on their phone, enters the door code shown here and signs it: that proves the wallet is theirs, for 10 minutes. A copied QR gets another code, so it cannot use their signature. Match the name shown here. Only the concert's artist and the door staff they named can check tickets in, from 12 hours before the start. It is a public transaction; the holder gets the "I was there" stamp.</p>
     </section>
   );
 }

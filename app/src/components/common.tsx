@@ -15,13 +15,14 @@ import { Cover } from "./Cover";
 import { type Glyph, Shape } from "./Shapes";
 import { useWant } from "../lib/refs";
 
-export function Head({ a, b, note, right }: { readonly a: string; readonly b?: string; readonly note?: ReactNode; readonly right?: ReactNode }) {
+export function Head({ a, b, note, right, h1 }: { readonly a: string; readonly b?: string; readonly note?: ReactNode; readonly right?: ReactNode; readonly h1?: boolean }) {
+  const H = h1 ? "h1" : "h2"; // h1 on a page that has no other title
   return (
     <div className="head">
       <div>
-        <h2>
+        <H>
           {a} {b !== undefined && <span>{b}</span>}
-        </h2>
+        </H>
         {note !== undefined && <p className="muted">{note}</p>}
       </div>
       {right}
@@ -202,7 +203,7 @@ export function LikeButton({ t, actions }: { readonly t: Track; readonly actions
       aria-pressed={on}
       aria-busy={busy}
       disabled={busy}
-      title={`${on ? "Unlike" : "Like"} · public, on-chain · the first like locks about ${String(DEPOSIT["Like"])} GNOT of storage deposit; Unlike frees it`}
+      title={`${on ? "Unlike" : "Like"} · public, on-chain · the first like locks about ${String(DEPOSIT["First like"])} GNOT of storage deposit; Unlike frees it`}
       onClick={toggle}
     >
       <Icon name={on ? "heart-on" : "heart"} size={15} />

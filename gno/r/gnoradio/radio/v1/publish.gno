@@ -82,6 +82,20 @@ func EditTrack(cur realm, trackID int, title string, genre int, duration, credit
 	}
 }
 
+// HideOwnTrack hides or shows again the caller's own track (catalog.HideOwn)
+// and applies it to the stations in the same transaction, as Refresh does:
+// the rotation closes over a hidden track at once instead of playing its
+// silence every loop until someone calls Refresh.
+func HideOwnTrack(cur realm, trackID int, hidden bool) {
+	caller := userCaller(cur)
+	noPayment()
+	catalog.HideOwnFor(cross(cur), caller, "track", trackID, hidden)
+	if t := rd(); trackID <= t.synced() {
+		refresh(cur, t, trackID)
+		save(cur, t)
+	}
+}
+
 // onAir ingests the track the catalog just added, with Sync's own code: it
 // is the next one (Sync and every add keep the stations level with the
 // catalog), so this is one track's work whatever the catalog size.

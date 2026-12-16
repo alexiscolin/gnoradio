@@ -3,18 +3,28 @@
 
 import { check, type Guard } from "./guard";
 import { MAX_NOTE } from "./moderation";
-import { endpoints } from "./network";
+import { concertsOn, endpoints, releaseDelayHours } from "./network";
 import { isAddress, unquote } from "./proof";
 import { REALMS, SAFE } from "./realms";
-import { utf8Base64 } from "./format";
+import { noGnot, utf8Base64 } from "./format";
 
 export { MAX_NOTE, REALMS, SAFE, unquote };
 
-/** NET: the chain this build talks to (lib/network.ts); a production build without VITE_NETWORK is onyx. */
+/** NET: the chain this build talks to (lib/network.ts); a production build without VITE_NETWORK fails (vite.config.ts), a dev server is the devnet. */
 // (No window when the build prerenders /features: the host only matters on a devnet.)
-const NET = endpoints(import.meta.env, import.meta.env.PROD ? "onyx" : "dev", typeof window === "undefined" ? undefined : window.location.hostname);
+// Each by name: import.meta.env whole would put every VITE_* variable of the build in the bundle.
+const ENV = {
+  VITE_NETWORK: import.meta.env.VITE_NETWORK, VITE_RPC: import.meta.env.VITE_RPC, VITE_CHAIN_ID: import.meta.env.VITE_CHAIN_ID,
+  VITE_WALLET_RPC: import.meta.env.VITE_WALLET_RPC, VITE_GNOWEB: import.meta.env.VITE_GNOWEB,
+};
+const NET = endpoints(ENV, import.meta.env.PROD ? "onyx" : "dev", typeof window === "undefined" ? undefined : window.location.hostname);
 export const RPC = NET.rpc;
 export const CHAIN_ID = NET.chainId;
+/** NETWORK: the preset this build talks to; RELEASE_DELAY_HOURS: data.DELAY of its data realm (lib/network.ts), for the About page. */
+export const NETWORK = NET.network;
+export const RELEASE_DELAY_HOURS = releaseDelayHours(NETWORK);
+/** CONCERTS: this build shows concerts and tickets (lib/network.ts); a literal once built, so a mainnet bundle holds no ticket screen. */
+export const CONCERTS = concertsOn(import.meta.env.VITE_NETWORK);
 
 /** networkLabel names a non-mainnet chain for the network badge; "" on mainnet. */
 export function networkLabel(chainId: string): string {
@@ -44,6 +54,29 @@ interface AbciResponse {
 /** RealmError is a panic or error returned by the realm itself (unknown id, hidden item…). */
 export class RealmError extends Error {
   override name = "RealmError";
+}
+
+/**
+ * Landed is a transaction that went into a block and was refused there: the chain kept its network
+ * fee (fee, ugnot; 0 when it could not be read) and nothing else moved.
+ */
+export class Landed extends Error {
+  override name = "Landed";
+  constructor(message: string, readonly fee: number) { super(message); }
+}
+
+/** txFee reads the network fee a transaction paid (its gas_fee, ugnot) from the node; 0 when it cannot. */
+export async function txFee(hash: string): Promise<number> {
+  try {
+    const hex = /^[0-9a-f]{64}$/i.test(hash) ? hash : Array.from(atob(hash), (c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+    const res = await fetch(`${RPC}/tx?hash=0x${hex}`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+    const tx = ((await res.json()) as { result?: { tx?: string } }).result?.tx;
+    if (!tx) return 0;
+    const { Tx } = await import("@gnolang/tm2-js-client");
+    return Number(/^(\d+)ugnot$/.exec(Tx.decode(Uint8Array.from(atob(tx), (c) => c.charCodeAt(0))).fee?.gas_fee ?? "")?.[1] ?? 0);
+  } catch {
+    return 0;
+  }
 }
 
 /** DataError is a reply that does not parse or match its schema: one bad record, not an outage. */
@@ -155,6 +188,21 @@ async function send(qs: readonly Query[]): Promise<void> {
   qs.forEach((q, i) => { q.done(byId.get(i)); });
 }
 
+/** blockTime is the chain's last block time, seconds (RPC status, one small request): a clock sample for the radio. */
+export async function blockTime(): Promise<number> {
+  const res = await fetch(RPC, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 0, method: "status", params: {} }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  const r = (await res.json()) as { result?: { sync_info?: { latest_block_time?: string } } };
+  // Nanoseconds cut to milliseconds: Safari's Date.parse refuses more digits.
+  const t = Date.parse((r.result?.sync_info?.latest_block_time ?? "").replace(/(\.\d{3})\d+/, "$1")) / 1000;
+  if (!Number.isFinite(t)) throw new Error("RPC status without a block time");
+  return t;
+}
+
 /** qjson evaluates a realm function returning a JSON string, parses it and validates it with guard. */
 export async function qjson<T>(pkg: RealmPath, expr: string, guard: Guard<T>): Promise<T> {
   const raw = await qeval(pkg, expr);
@@ -209,7 +257,7 @@ type AdenaEvent = "changedAccount" | "changedNetwork";
 
 /** A message Adena signs: a realm call, or (Adena 1.22+) an account session's creation or revocation. */
 export type AdenaMessage =
-  | { type: "/vm.m_call"; value: { caller: string; send: string; pkg_path: string; func: string; args: string[] } }
+  | { type: "/vm.m_call"; value: { caller: string; send: string; pkg_path: string; func: string; args: string[]; max_deposit?: string } }
   | { type: "/auth.m_create_session"; value: { creator: string; session_key: SessionKey; expires_at: string; allow_paths: string[]; spend_limit: string; spend_period: string } }
   | { type: "/auth.m_revoke_session"; value: { creator: string; session_key: SessionKey } };
 /** SessionKey is a secp256k1 public key as an Any, its bytes as numbers (they cross Adena's message channel as JSON). */
@@ -302,20 +350,51 @@ export interface Call {
   readonly args: readonly string[];
   /** ugnot sent with the call (a tip, a ticket); none when 0 or absent */
   readonly send?: number | undefined;
+  /** the most ugnot of storage deposit the call may lock (MsgCall max_deposit); the chain's default when absent */
+  readonly maxDeposit?: number | undefined;
+}
+
+/** abciQuery reads an ABCI path (auth/gasprice, bank/balances/<addr>) from the chain: its data, or it throws. */
+export async function abciQuery(path: string): Promise<string> {
+  let res: Response;
+  try {
+    // It runs before the wallet prompt (balance, gas price): a hung node must not hold the prompt back.
+    res = await fetch(RPC, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "abci_query", params: { path, data: "" } }), signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "TimeoutError") throw new Error(`The network did not answer within ${String(TIMEOUT_MS / 1000)} s (${path}).`);
+    throw e;
+  }
+  const body = (await res.json()) as { result?: { response: { ResponseBase: { Error: unknown; Data: string | null; Log: string } } } };
+  const base = body.result?.response.ResponseBase;
+  if (!base || base.Error || base.Data === null) throw new Error(base?.Log ?? `RPC returned ${String(res.status)}`);
+  return atob(base.Data);
+}
+
+/** ugnotOf reads the ugnot in a coins string ("12ugnot,3foo"); 0 when there is none. */
+export const ugnotOf = (coins: string): number => Number(/(?:^|,)(\d+)ugnot(?:,|$)/.exec(coins)?.[1] ?? 0);
+
+/** mustHoldGnot stops before the wallet prompt when addr holds no ugnot; an unanswered read lets the chain decide. */
+async function mustHoldGnot(addr: string): Promise<void> {
+  let coins: unknown;
+  try { coins = JSON.parse(await abciQuery(`bank/balances/${addr}`)); } catch { return; }
+  if (typeof coins === "string" && ugnotOf(coins) === 0) throw new Error(noGnot(addr, CHAIN_ID));
 }
 
 /** sign has Adena sign and broadcast messages; it returns the tx or throws its failure. */
 export async function sign(messages: AdenaMessage[]): Promise<TxResult> {
+  const first = messages[0]?.value;
+  if (first) await mustHoldGnot("caller" in first ? first.caller : first.creator);
   const res = await adena().DoContract({ messages, memo: "gnoradio" });
+  // In a block but refused: its fee is spent, whatever status Adena gives it.
+  const base = res.data?.deliverTx?.ResponseBase;
+  if (res.data?.hash && base?.Error) throw new Landed(base.Log ?? "The transaction failed on-chain.", await txFee(res.data.hash));
   if (res.status !== "success" || !res.data) fail(res);
-  const base = res.data.deliverTx?.ResponseBase;
-  if (base?.Error) throw new Error(base.Log ?? "The transaction failed on-chain.");
   return res.data;
 }
 
 /** call sends c as a MsgCall signed by the user's wallet (Adena estimates the gas) and returns the tx. */
 export const call = (caller: string, c: Call): Promise<TxResult> =>
-  sign([{ type: "/vm.m_call", value: { caller, send: c.send ? `${String(c.send)}ugnot` : "", pkg_path: c.pkg, func: c.func, args: [...c.args] } }]);
+  sign([{ type: "/vm.m_call", value: { caller, send: c.send ? `${String(c.send)}ugnot` : "", pkg_path: c.pkg, func: c.func, args: [...c.args], ...(c.maxDeposit ? { max_deposit: `${String(c.maxDeposit)}ugnot` } : {}) } }]);
 
 /** explorerURL links a tx on gnoscan (public chains only). */
 export function explorerURL(hash: string): string | undefined {

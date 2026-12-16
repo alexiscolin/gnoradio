@@ -5,8 +5,10 @@ import { useNames } from "../lib/names";
 import { ActivityFeed, FeedItem, ago } from "../components/ActivityFeed";
 import { Empty, Head, Proof, Stats, Who, jumpTo } from "../components/common";
 import { CancelConcert } from "./Detail";
-import { CHECK_IN } from "../lib/concerts";
-import { giftProblem } from "../lib/rules";
+import { CHECK_IN, ticketStatus } from "../lib/concerts";
+import { CONCERTS } from "../lib/gno";
+import { holderAddress } from "../lib/gnokey";
+import { WALLET_ONLY, giftProblem } from "../lib/rules";
 import { ProofMark } from "../components/Verify";
 import { codeURL, gnowebOf, realmPage, ticketPage, txURL } from "../lib/links";
 import { Icon } from "../components/Icons";
@@ -14,7 +16,7 @@ import { Shape } from "../components/Shapes";
 import { Qr } from "../components/Qr";
 import { MineLinks } from "./Collection";
 import { viewToPath } from "../lib/router";
-import { DOOR_CODE, OPENS_BEFORE, type RadioPick, loadPicks, loadTicketsOf, loadUser, useEvents } from "../lib/community";
+import { DOOR_CODE, OPENS_BEFORE, type RadioPick, loadFeeNext, loadPicks, loadTicketsOf, loadUser, useEvents } from "../lib/community";
 import { ALL_STATIONS, type Curator, MAX_PROMO, PICK_PAY, type Promo, type TopCurators, collectable, loadCurator, loadPromo, loadTopCurators, useSponsored } from "../lib/incentives";
 import { DEFAULT_GOAL, UGNOT, gnot, plural } from "../lib/format";
 import { useFees } from "../lib/fees";
@@ -205,7 +207,8 @@ function PromoBudget({ artist, me, actions }: { readonly artist: number; readonl
  */
 export function Me({ cat, go, actions, saved, openPick }: Base & { readonly actions: Actions; readonly saved: Saved & { readonly ids: readonly number[] }; readonly openPick: (station: number) => void }) {
   const s = actions.wallet.state;
-  const address = s.status === "connected" || s.status === "wrong-network" ? s.address : "";
+  // Signing with gnokey, the key's address from the gnokey sheet fills the page (its tickets: Show at the door, Give).
+  const address = holderAddress(s.status === "connected" || s.status === "wrong-network" ? s.address : "", actions.wallet.signer);
   const [user, setUser] = useState<UserInfo | null>(null);
   const [tickets, setTickets] = useState<{ id: number; event: number; serial: number; attended: boolean }[]>([]);
   // A ticket for a cancelled or past concert is not in the upcoming list: its own event is read.
@@ -219,7 +222,7 @@ export function Me({ cat, go, actions, saved, openPick }: Base & { readonly acti
     if (!address) return;
     loadUser(address).then(setUser, () => { setUser(null); });
     loadCurator(address).then(setCurator, () => { setCurator(null); });
-    loadTicketsOf(address).then(setTickets, () => { setTickets([]); });
+    if (CONCERTS) loadTicketsOf(address).then(setTickets, () => { setTickets([]); });
   }, [address]);
 
   // Show at the door: the QR first; the staff scans it and their screen shows a door code, which
@@ -287,8 +290,8 @@ export function Me({ cat, go, actions, saved, openPick }: Base & { readonly acti
         ))
         : <p className="muted small">No playlist yet. Make one from any tracks: it is public, and others can play it.</p>)}
 
-      {section("My tickets", "Your concert tickets show up here.")}
-      {address && myArtist && (
+      {CONCERTS && section("My tickets", "Your concert tickets show up here.")}
+      {CONCERTS && address && myArtist && (
         <>
           <p className="more-links">
             <a href={txURL("tickets", "CreateEvent")} target="_blank" rel="noreferrer">Announce a concert (form on gno.land) <Icon name="external" size={12} /></a>
@@ -302,23 +305,24 @@ export function Me({ cat, go, actions, saved, openPick }: Base & { readonly acti
           ))}
         </>
       )}
-      {address && (tickets.length === 0 ? <Empty text="No ticket yet."><button className="link small" onClick={() => { go({ k: "concerts" }); }}>Find a concert <Icon name="arrow-right" size={14} className="nudge" /></button></Empty> : (
+      {CONCERTS && address && (tickets.length === 0 ? <Empty text="No ticket yet."><button className="link small" onClick={() => { go({ k: "concerts" }); }}>Find a concert <Icon name="arrow-right" size={14} className="nudge" /></button></Empty> : (
         <div className="tickets">
           {tickets.map((tk) => {
             const e = ticketEvents.get(tk.event) ?? undefined;
+            const status = ticketStatus(tk, e, Date.now() / 1000);
             return (
               <article key={tk.id} className="ticket">
                 <div>
                   <span className="lbl light">Admit one · #{tk.serial}</span><b>{e?.title ?? `Concert ${String(tk.event)}`}</b>
-                  {tk.attended || e?.cancelled
-                    ? <span className="muted small">{tk.attended ? "I was there" : "Cancelled: ask the artist for a refund"}</span>
+                  {status !== "Valid"
+                    ? <span className="muted small">{status === "Checked in" ? "I was there" : status === "Cancelled" ? "Cancelled: ask the artist for a refund" : "Over: the door has closed"}</span>
                     : <span className="ticket-row">
                       <button className="link small" disabled={actions.pending !== ""} onClick={() => { showAtDoor(tk.id); }}>Show at the door</button>
                       <GiveTicket ticket={tk.id} me={address} actions={actions} onGiven={() => { setTickets((l) => l.filter((x) => x.id !== tk.id)); }} />
                       <a className="small muted" href={ticketPage(tk.id)} target="_blank" rel="noreferrer" aria-label={`View ticket #${String(tk.serial)} on gno.land, opens a new tab`}>On gno.land <Icon name="external" size={12} className="nudge-out" /></a>
                     </span>}
                 </div>
-                {tk.attended || e?.cancelled
+                {status !== "Valid"
                   ? <div className="stub"><Shape g={tk.attended ? "circle" : "triangle"} size={26} /></div>
                   : <button className="stub" aria-label={`Show ticket #${String(tk.serial)} at the door`} disabled={actions.pending !== ""} onClick={() => { showAtDoor(tk.id); }}><Qr text={doorURL(tk.id, address)} size={64} label="" /></button>}
               </article>
@@ -327,7 +331,7 @@ export function Me({ cat, go, actions, saved, openPick }: Base & { readonly acti
         </div>
       ))}
 
-      {door !== 0 && (
+      {CONCERTS && door !== 0 && (
         <DoorSheet door={door} start={ticketEvents.get(tickets.find((t) => t.id === door)?.event ?? 0)?.start ?? 0} address={address} code={code} setCode={setCode} actions={actions} onClose={() => { setDoor(0); }} />
       )}
 
@@ -361,7 +365,7 @@ export function Me({ cat, go, actions, saved, openPick }: Base & { readonly acti
       {myArtist?.verified && address && <PromoBudget artist={myArtist.id} me={address} actions={actions} />}
 
       <p className="more-links">
-        <button className="link" onClick={() => { go({ k: "concerts" }); }}>Concerts</button>
+        {CONCERTS && <button className="link" onClick={() => { go({ k: "concerts" }); }}>Concerts</button>}
         <button className="link" onClick={() => { go({ k: "contribute" }); }}>Contribute</button>
         <button className="link" onClick={() => { go({ k: "about" }); }}>About</button>
         <button className="link" onClick={() => { go({ k: "legal" }); }}>Legal · Privacy · Terms</button>
@@ -410,7 +414,7 @@ function GiveTicket({ ticket, me, actions, onGiven }: { readonly ticket: number;
   return (
     <span className="give">
       <label className="field">Give to<input className="mono" value={to} placeholder="g1…" spellCheck={false} autoCapitalize="off" aria-invalid={to !== "" && problem !== ""} onChange={(e) => { setTo(e.target.value); }} /></label>
-      {to !== "" && problem && <span className="small" role="alert">{problem}</span>}
+      {to !== "" && problem ? <span className="small" role="alert">{problem}</span> : <span className="small muted">{WALLET_ONLY}</span>}
       <span className="row2">
         <button className="cta yellow" disabled={problem !== "" || actions.pending !== ""} onClick={() => { actions.giveTicket(ticket, to, onGiven); }}>
           {actions.pending === `give:${String(ticket)}` ? "Confirm in Adena…" : "Give ticket"}
@@ -424,8 +428,11 @@ function GiveTicket({ ticket, me, actions, onGiven }: { readonly ticket: number;
 // A ticket's QR opens its door page, for the holder it was shown by.
 const doorURL = (ticket: number, holder: string) => location.origin + viewToPath({ k: "door", ticket, holder });
 
+/** FEE_DELAY: a new service fee waits 72 hours in public (tickets.SetServiceFee); the admin or the guardian can cancel it until then. */
+export const FEE_DELAY = "It takes over 72 hours after you set it; until then you or the guardian can cancel it.";
+
 // The Me sections, in page order, for the jump links under the actions.
-const ME_SECTIONS = ["My library", "My curator stats", "My playlists", "My tickets", "My support", "Make music"];
+const ME_SECTIONS = ["My library", "My curator stats", "My playlists", ...(CONCERTS ? ["My tickets"] : []), "My support", "Make music"];
 const anchor = (title: string) => `me-${title.replace("My ", "").toLowerCase().replace(/ /g, "-")}`;
 
 /** NotFound stands in for a page that does not exist or is not for this wallet, with a way home. */
@@ -462,6 +469,8 @@ export function Studio({ cat, actions }: Base & { readonly actions: Actions }) {
   }, [modKind, trackItems, cat.albums, cat.artists, cat.playlists]);
   const [goal, setGoal] = useState("50");
   const [fee, setFee] = useState("0.5");
+  const [feeNext, setFeeNext] = useState<{ ugnot: number; at: number } | null>(null);
+  useEffect(() => { if (CONCERTS && actions.pending === "") void loadFeeNext().then(setFeeNext); }, [actions.pending]);
   const [report, setReport] = useState("");
   return (
     <section>
@@ -517,8 +526,11 @@ export function Studio({ cat, actions }: Base & { readonly actions: Actions }) {
           <h3><Shape g="square" size={14} /> Economics</h3>
           <label className="field">Monthly goal<span className="with-suffix"><input inputMode="decimal" value={goal} placeholder="50" onChange={(e) => { setGoal(e.target.value); }} /><span>GNOT</span></span></label>
           <button className="cta" onClick={() => { actions.setGoal(Math.round(Number(goal) * UGNOT)); }}>Set goal</button>
-          <label className="field">Ticket service fee<span className="with-suffix"><input inputMode="decimal" value={fee} placeholder="0.5" onChange={(e) => { setFee(e.target.value); }} /><span>GNOT</span></span><span className="hint-line">Paid by the buyer, on top of the artist's price. At most 10 GNOT.</span></label>
+          {CONCERTS && <>
+          <label className="field">Ticket service fee<span className="with-suffix"><input inputMode="decimal" value={fee} placeholder="0.5" onChange={(e) => { setFee(e.target.value); }} /><span>GNOT</span></span><span className="hint-line">Paid by the buyer, on top of the artist's price. At most 10 GNOT, and only once a treasury is in force. {FEE_DELAY}</span></label>
+          {feeNext && <p className="small" role="status">Pending: {gnot(feeNext.ugnot)} from {new Date(feeNext.at * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}. Cancel it with tickets.CancelServiceFee (you or the guardian).</p>}
           <button className="cta" onClick={() => { actions.setFee(Math.round(Number(fee) * UGNOT)); }}>Set fee</button>
+          </>}
         </div>
       </div>
     </section>

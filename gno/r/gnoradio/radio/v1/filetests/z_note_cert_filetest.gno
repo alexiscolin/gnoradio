@@ -56,6 +56,11 @@ func fails(want string, fn func()) {
 func main(cur realm) {
 	testing.SetRealm(testing.NewUserRealm(artist))
 	catalog.RegisterArtist(cross(cur), "Cert Artist", "")
+	// What stations 5 and 6 play now and next: a pick of either is refused.
+	radio.PublishTrack(cross(cur), "On air 5", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
+	radio.PublishTrack(cross(cur), "On air 6", 6, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
+	radio.PublishTrack(cross(cur), "Up next 5", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
+	radio.PublishTrack(cross(cur), "Up next 6", 6, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
 	a := radio.PublishTrack(cross(cur), "Cert A", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
 	b := radio.PublishTrack(cross(cur), "Cert B", 6, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
 	radio.Sync(cross(cur), 10)

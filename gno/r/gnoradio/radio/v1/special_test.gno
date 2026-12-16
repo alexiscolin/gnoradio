@@ -55,12 +55,17 @@ func TestChoiceStation(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("choiceartist")))
 	catalog.RegisterArtist(cross(cur), "Choice Artist", "")
+	publish(cur, "On air", 2, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 2, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Choice A", 2, "1:00")
 	b := publish(cur, "Choice B", 5, "2:00")
 	c := publish(cur, "Choice C", 7, "3:00")
 	Sync(cross(cur), 10)
 	tracks, _, _ := StationInfo(ChoiceStation)
 	uassert.Equal(t, 0, tracks)
+	for sta(MainStation).relay(now()).id == 2 { // a plays there: Main could not pick it
+		testing.SkipHeights(720)
+	}
 
 	testing.SetRealm(testing.NewUserRealm(alice))
 	Queue(cross(cur), 2, a)

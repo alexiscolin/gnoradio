@@ -1,5 +1,5 @@
 import { CACHE_VERSION, idbStore, readCache, type Snapshot, type Store, writeCache } from "./cache";
-import { CHAIN_ID, type Call, DataError, REALMS, RealmError, qjson } from "./gno";
+import { CHAIN_ID, CONCERTS, type Call, DataError, REALMS, RealmError, qjson } from "./gno";
 import type { Infer } from "./guard";
 import { nameOf } from "./names";
 import { mediaURLs, safeHttps, safeMedia } from "./safe";
@@ -181,7 +181,7 @@ export async function loadCatalog(opts: LoadOptions = {}): Promise<Catalog> {
   if (snap) opts.cached?.(build(snap));
   const now = Date.now();
 
-  const events = upcomingEvents().catch((): never[] => []);
+  const events = CONCERTS ? upcomingEvents().catch((): never[] => []) : Promise.resolve([]);
   const [info, genres, radio] = await Promise.all([
     qjson(REALMS.catalog, "Info()", isInfo),
     qjson(REALMS.catalog, "GenresJSON()", isGenres),

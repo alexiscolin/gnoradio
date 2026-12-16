@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { NO_FILTER, almostFull, byMonth, cities, cityOf, filterConcerts } from "./concerts";
+import { NO_FILTER, almostFull, byMonth, canBuyMore, cities, cityOf, filterConcerts, ticketQuote, ticketStatus } from "./concerts";
 import type { ConcertEvent } from "./types";
 
 const at = (iso: string) => Date.parse(iso) / 1000;
@@ -44,5 +44,30 @@ describe("concerts", () => {
     expect(almostFull(ev(1, "", "2026-10-10T20:00:00Z", 0, 400, 362))).toBe("Almost full · 38 left");
     expect(almostFull(ev(1, "", "2026-10-10T20:00:00Z", 0, 100, 50))).toBe("");
     expect(almostFull(ev(1, "", "2026-10-10T20:00:00Z", 0, 1, 1))).toBe("");
+  });
+  it("gives a held ticket one status everywhere: checked in, cancelled, over once the door closed, else valid", () => {
+    const e = ev(1, "Lyon", "2026-10-10T20:00:00Z");
+    const start = e.start;
+    const valid = { attended: false };
+    expect(ticketStatus(valid, e, start)).toBe("Valid");
+    expect(ticketStatus(valid, e, start + 12 * 3600)).toBe("Valid");
+    expect(ticketStatus(valid, e, start + 12 * 3600 + 1)).toBe("Over");
+    expect(ticketStatus(valid, { ...e, cancelled: true }, start - 86400)).toBe("Cancelled");
+    expect(ticketStatus({ attended: true }, { ...e, cancelled: true }, start)).toBe("Checked in");
+    expect(ticketStatus(valid, undefined, start)).toBe("Valid"); // still loading its concert
+  });
+  it("counts the wallet's tickets against the realm's limit: 1 free, 4 paid", () => {
+    const free = ev(1, "Lyon", "2026-10-10T20:00:00Z");
+    const paid = ev(2, "Lyon", "2026-10-10T20:00:00Z", 1_000_000);
+    const held = (event: number, n: number) => Array.from({ length: n }, () => ({ event }));
+    expect(canBuyMore(free, [])).toBe(true);
+    expect(canBuyMore(free, held(1, 1))).toBe(false);
+    expect(canBuyMore(free, held(2, 3))).toBe(true);
+    expect(canBuyMore(paid, held(2, 3))).toBe(true);
+    expect(canBuyMore(paid, held(2, 4))).toBe(false);
+  });
+  it("quotes everything a ticket costs, with the measured deposit", () => {
+    expect(ticketQuote(1_000_000, 100_000, 50_000)).toBe("1 GNOT to the artist + 0.1 GNOT service fee + about 0.05 GNOT network fee, and about 0.25 GNOT locked as storage deposit (0.5 for your first ticket).");
+    expect(ticketQuote(0, 0, 50_000)).toBe("Free: about 0.05 GNOT network fee, and about 0.25 GNOT locked as storage deposit (0.5 for your first ticket).");
   });
 });

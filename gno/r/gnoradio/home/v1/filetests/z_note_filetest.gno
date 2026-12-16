@@ -26,6 +26,9 @@ const (
 func main(cur realm) {
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("artist")))
 	catalog.RegisterArtist(cross(cur), "Note Singer", "")
+	// What station 5 plays now and next: a pick of either is refused.
+	radio.PublishTrack(cross(cur), "On air", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
+	radio.PublishTrack(cross(cur), "Up next", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
 	a := radio.PublishTrack(cross(cur), "Note Song", 5, "3:00", "cc by", "none", "", ipfs, "", "", "", "", "yes")
 	radio.Sync(cross(cur), 10)
 	testing.SetRealm(testing.NewUserRealm(radio.Admin()))

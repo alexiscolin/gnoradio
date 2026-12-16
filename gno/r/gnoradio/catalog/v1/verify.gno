@@ -25,8 +25,9 @@ import (
 // for everyone.
 
 const (
-	claimDelay = 72 * 3600 // seconds a claim stays public before it counts
-	certLife   = 2 * 3600  // longest validity of a robot certificate, seconds
+	claimDelay  = 72 * 3600 // seconds a claim stays public before it counts
+	certLife    = 2 * 3600  // longest validity of a robot certificate, seconds
+	sweepClaims = 100       // voided claims SetBot deletes a call (data.PageAt's limit)
 )
 
 type claim struct {
@@ -71,7 +72,12 @@ func liveClaim(t *tx, artistID int) *claim {
 
 // SetBot sets the robot's Ed25519 public key, hex ("" disables it). Every
 // pending claim started with the previous key is voided: its artist claims
-// again with a fresh certificate. Admin only.
+// again with a fresh certificate. The admin's assignments (AssignArtist) are
+// pending claims too and are voided the same way: the admin assigns again,
+// and the claimDelay restarts. The voided claims are deleted, up to
+// sweepClaims a call, so they do not crowd PendingClaims; SweepClaims deletes
+// the rest. Setting the key it already has is refused: it would void the live
+// claims too. Admin only.
 func SetBot(cur realm, pubKeyHex string) {
 	onlyAdmin(cur)
 	key, err := hex.DecodeString(pubKeyHex)
@@ -79,16 +85,59 @@ func SetBot(cur realm, pubKeyHex string) {
 		panic("catalog: the robot key is a 32-byte Ed25519 public key in hex")
 	}
 	t := rd()
-	_, gen := botKey(t)
+	old, gen := botKey(t)
+	if string(old) == string(key) {
+		panic("catalog: this is already the robot key (SweepClaims deletes voided claims)")
+	}
 	t.set(cConfig, "bot", hex.EncodeToString(key))
 	t.set(cConfig, "gen", text.Itoa(gen+1))
+	sweep(t, sweepClaims)
 	save(cur, t)
 	emitEvent("BotSet", "key", pubKeyHex)
 }
 
+// SweepClaims deletes up to n (1-100) claims voided by a robot key change,
+// keeping the live ones and the key generation, and returns how many it
+// deleted (0: none left). Admin only.
+func SweepClaims(cur realm, n int) int {
+	onlyAdmin(cur)
+	t := rd()
+	k := sweep(t, store.Limit(n, sweepClaims))
+	save(cur, t)
+	emitEvent("ClaimsSwept", "count", text.Itoa(k))
+	return k
+}
+
+// sweep deletes up to n claims of an older key generation and returns how
+// many. It pages past the live claims (one per artist, each from a robot
+// certificate or the admin), so their number bounds its cost.
+func sweep(t *tx, n int) int {
+	_, gen := botKey(t)
+	k := 0
+	for off := 0; k < n; off += sweepClaims {
+		keys, recs := store.Rows(data.PageAt(cClaims, off, sweepClaims, false))
+		for i, key := range keys {
+			if k < n && text.Atoi(store.Field(recs[i], 3)) != gen {
+				t.del(cClaims, key)
+				k++
+			}
+		}
+		if len(keys) < sweepClaims {
+			break
+		}
+	}
+	return k
+}
+
 // Claim starts the verification of artistID for the caller with the robot's
 // certificate (ClaimMessage signed, hex). It replaces any pending claim for the
-// artist and restarts the delay. The artist pays its gas.
+// artist and restarts the delay. The artist pays its gas and the storage
+// deposit of the pending record (about 0.05 GNOT at 100 ugnot a byte: 508
+// bytes with no proof, plus the proof link). The chain refunds that deposit to
+// whoever deletes the record: the artist's FinalizeClaim usually, but the
+// admin or guardian on CancelClaim, SetBot or SweepClaims. The realm cannot
+// send it back to the artist: it is the chain's deposit, never the realm's
+// coins (the realm ends every transaction holding none).
 func Claim(cur realm, artistID int, proof string, expires int64, sigHex string) {
 	caller := userCaller(cur)
 	noPayment()
@@ -143,14 +192,22 @@ func FinalizeClaim(cur realm, artistID int) {
 	}
 	a.Verified = true
 	putArtist(t, a)
-	t.set(cProofs, store.Pad(artistID), c.Proof)
+	if c.Proof != "" { // the moderator's (AssignArtist, Verify) has none: no empty record to pay for
+		t.set(cProofs, store.Pad(artistID), c.Proof)
+	}
 	save(cur, t)
 	emitEvent("ArtistClaimed", "id", text.Itoa(a.ID), "owner", c.To.String(), "proof", c.Proof)
 }
 
-// CancelClaim drops a pending claim (e.g. the proof page was hijacked). Admin only.
+// CancelClaim drops a pending claim (e.g. the proof page was hijacked, or a
+// stolen admin key assigned the profile: AssignArtist). The admin or the data
+// realm's guardian.
 func CancelClaim(cur realm, artistID int) {
-	onlyAdmin(cur)
+	if g := data.Guardian(); g != "" && cur.Previous().Address() == g {
+		noPayment()
+	} else {
+		onlyAdmin(cur)
+	}
 	t := rd()
 	if _, ok := t.get(cClaims, store.Pad(artistID)); !ok {
 		panic("catalog: no pending verification for this artist")
@@ -161,8 +218,9 @@ func CancelClaim(cur realm, artistID int) {
 }
 
 // ResetOwner undoes a wrong claim on an imported profile (e.g. a hijacked
-// proof page found too late): the profile is unclaimed again. Self-registered
-// profiles keep their owner. Admin only.
+// proof page found too late): the profile is unclaimed again, and its next
+// owner waits claimDelay (AssignArtist). Self-registered profiles keep their
+// owner. Admin only.
 func ResetOwner(cur realm, artistID int) {
 	onlyAdmin(cur)
 	t := rd()

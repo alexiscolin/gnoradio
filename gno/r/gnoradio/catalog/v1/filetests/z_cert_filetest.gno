@@ -163,10 +163,12 @@ func main(cur realm) {
 	// undone in one call.
 	catalog.Claim(cross(cur), own, proof, e1, alice2late)
 	testing.SetRealm(testing.NewUserRealm(admin))
-	catalog.SetBot(cross(cur), robotPub) // rotated
+	// Setting the same key is refused: it would void the live claims.
+	fails("already the robot key", func() { catalog.SetBot(cross(cur), robotPub) })
+	catalog.SetBot(cross(cur), "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a") // rotated
 	check(strings.Contains(catalog.ClaimJSON(own), `"pending":false`), "rotation voids")
 	skip(72*3600/5 + 1)
-	fails("since replaced", func() { catalog.FinalizeClaim(cross(cur), own) })
+	fails("no pending", func() { catalog.FinalizeClaim(cross(cur), own) }) // the rotation deleted it
 
 	// Revoking the robot key stops every certificate at once.
 	catalog.SetBot(cross(cur), "")
@@ -178,7 +180,11 @@ func main(cur realm) {
 	// self-registered one.
 	testing.SetRealm(testing.NewUserRealm(admin))
 	fails("imported profile", func() { catalog.ResetOwner(cross(cur), own) })
-	catalog.AssignArtist(cross(cur), free, bob)
+	catalog.AssignArtist(cross(cur), free, bob) // pending, even with the robot off
+	check(catalog.ArtistOwner(free) == "", "assign waits")
+	skip(72*3600/5 + 1)
+	catalog.FinalizeClaim(cross(cur), free)
+	check(catalog.ArtistOwner(free) == bob && catalog.ArtistVerified(free) && catalog.ProofHost(free) == "", "assigned")
 	catalog.ResetOwner(cross(cur), free)
 	check(catalog.ArtistOwner(free) == "" && catalog.ArtistOf(bob) == 0, "reset")
 	println("ok")

@@ -2,7 +2,7 @@
 """GnoRadio launch-catalog curation pipeline (standard library only).
 
   curate.py fetch  [--seeds seeds.json] [--only SRC[,SRC]] [--seed ID] [--max-items N] [--include-review]
-  curate.py hash   [--max N]                 sha256 (+ LUFS if ffmpeg) for non-Audius candidates
+  curate.py hash   [--max N]                 sha256, real duration (+ LUFS if ffmpeg) for non-Audius candidates
   curate.py batch  [--approved approved.json] [--dry-run]
                                              build import_batch.json for radio.ImportTrack;
                                              every row is checked against the realm's rules first
@@ -28,6 +28,8 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import check_playable  # noqa: E402  (the real duration of a file, from its bytes)
 UA = "GnoRadioCurate/0.1 (+https://gno.land; catalog curation, whitelist only)"
 APP = "GnoRadio"
 AUDIUS = "https://api.audius.co/v1"
@@ -680,6 +682,10 @@ def cmd_hash(a):
         if not got:
             return c, None
         res = {"audio_sha256": got[0], "bytes": got[1]}
+        # The listed duration is the file's, not the source's metadata: archive.org's `length` is
+        # size over bitrate, embedded cover art included (a 1 MB cover is 25 s at 320 kbps).
+        if got[2]:
+            res["seconds"], res["duration"] = round(got[2], 1), check_playable.clock(check_playable.listed(got[2]))
         if ff and "lufs60" not in c:  # the loud step already measured most tracks: no second download
             res["lufs"] = lufs(ff, c["audio"], headers)
         return c, res
@@ -701,17 +707,19 @@ def cmd_hash(a):
 
 
 def digest_url(url, headers):
-    """(sha256 hex, bytes) of the file at url, None if it could not be read."""
+    """(sha256 hex, bytes, real seconds or None) of the file at url, None if it could not be read."""
     h = hashlib.sha256()
     size = 0
+    body = bytearray()  # the whole file: file_duration walks the frames of an MP3 without a frame-count header
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as r:
             while True:
                 chunk = r.read(1 << 16)
                 if not chunk:
-                    return h.hexdigest(), size
+                    return h.hexdigest(), size, check_playable.file_duration(body, body[-65536:], size)
                 h.update(chunk)
                 size += len(chunk)
+                body += chunk
     except Exception as e:  # noqa: BLE001
         print("hash failed %s: %s" % (url, e))
         return None

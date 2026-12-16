@@ -2,6 +2,7 @@ package tickets
 
 import (
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,8 +39,23 @@ func TestServiceFee(cur realm, t *testing.T) {
 	uassert.AbortsContains(t, cur, "between 0 and 10 GNOT", func() { SetServiceFee(cross(cur), 11_000_000) })
 	uassert.AbortsContains(t, cur, "between 0 and 10 GNOT", func() { SetServiceFee(cross(cur), -1) })
 	SetServiceFee(cross(cur), 500_000)
+	at := now() + feeDelay
+	uassert.Equal(t, int64(0), ServiceFee()) // public for feeDelay first
+	uassert.Equal(t, `{"serviceFee":0,"treasury":"`+treasury.String()+`","serviceFeeNext":500000,"serviceFeeAt":`+strconv.FormatInt(at, 10)+`,"treasuryNext":"","treasuryAt":0}`, FeesJSON())
+	testing.SetRealm(testing.NewUserRealm(carol))
+	uassert.AbortsWithMessage(t, cur, "tickets: admin only", func() { CancelServiceFee(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	CancelServiceFee(cross(cur)) // the data guardian vetoes
+	uassert.AbortsWithMessage(t, cur, "tickets: no service fee change pending", func() { CancelServiceFee(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(boss))
+	SetServiceFee(cross(cur), 100_000)
+	testing.SkipHeights(feeDelay/5 - 2)
+	SetServiceFee(cross(cur), 500_000) // restarts the clock
+	testing.SkipHeights(feeDelay/5 - 2)
+	uassert.Equal(t, int64(0), ServiceFee())
+	testing.SkipHeights(3)
 	uassert.Equal(t, int64(500_000), ServiceFee())
-	uassert.Equal(t, `{"serviceFee":500000,"treasury":"`+treasury.String()+`"}`, FeesJSON())
+	uassert.Equal(t, `{"serviceFee":500000,"treasury":"`+treasury.String()+`","serviceFeeNext":0,"serviceFeeAt":0,"treasuryNext":"","treasuryAt":0}`, FeesJSON())
 
 	testing.SetRealm(testing.NewUserRealm(alice))
 	paidID := CreateEvent(cross(cur), "Fee Party", "Club", "", inHours(48), "2", 10)
@@ -118,14 +134,15 @@ func TestHiddenConcertTicket(cur realm, t *testing.T) {
 	id := CreateEvent(cross(cur), "Secret Gig", "Hidden Venue", "", inHours(48), "0", 10)
 	testing.SetRealm(testing.NewUserRealm(carol))
 	tk := BuyTicket(cross(cur), id)
-	meta := decodeURI(t, nft.TokenURI(text.Itoa(tk)), "data:application/json;base64,")
+	meta := nft.TokenMetadata(text.Itoa(tk))
 	uassert.True(t, strings.Contains(meta, "Secret Gig"))
+	uassert.True(t, strings.Contains(decodeURI(t, nft.TokenURI(text.Itoa(tk)), "data:image/svg+xml;base64,"), "Secret Gig"))
 	uassert.True(t, strings.Contains(meta, "Secret Alice"))
 
 	testing.SetRealm(testing.NewUserRealm(boss))
 	HideEvent(cross(cur), id, true, "fake concert")
 	for _, hidden := range []bool{true, false} {
-		meta = decodeURI(t, nft.TokenURI(text.Itoa(tk)), "data:application/json;base64,")
+		meta = nft.TokenMetadata(text.Itoa(tk))
 		uassert.False(t, strings.Contains(meta, "Secret Gig"), meta)
 		uassert.False(t, strings.Contains(meta, "Secret Alice"), meta)
 		uassert.True(t, strings.Contains(meta, "Removed by moderation"))

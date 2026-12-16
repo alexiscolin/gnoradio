@@ -136,10 +136,11 @@ func TestCuratedAudiusAndClaim(cur realm, t *testing.T) {
 	uassert.AbortsContains(t, cur, "not verified", func() { Tip(cross(cur), t1) })
 	testing.SetOriginSend(nil)
 
-	// Claim: the admin assigns the profile; tips then flow to the owner.
-	testing.SetRealm(testing.NewUserRealm(boss))
-	AssignArtist(cross(cur), k, dave)
+	// Claim: the admin assigns the profile; once the claim is final, tips
+	// flow to the owner.
+	assignLater(cur, k, dave)
 	uassert.True(t, getArtist(rd(), k).Verified)
+	testing.SetRealm(testing.NewUserRealm(boss))
 	uassert.AbortsContains(t, cur, "already claimed", func() { AssignArtist(cross(cur), k, bob) })
 	testing.SetOriginSend(ugnots(ugnot))
 	testing.SetRealm(testing.NewUserRealm(carol))
@@ -374,9 +375,7 @@ func TestClaimedPointerNamed(cur realm, t *testing.T) {
 	EditTrack(cross(cur), tr, "", 2, "3:42", "", "audius:cp1t", "", "", "") // the admin may fix a pointer's genre and duration
 	uassert.Equal(t, 2, getTrack(rd(), tr).Genre)
 
-	testing.SetRealm(testing.NewUserRealm(boss))
-	AssignArtist(cross(cur), au, dave)
-	testing.SetRealm(testing.NewUserRealm(dave))
+	assignLater(cur, au, dave)
 	uassert.Equal(t, au, RegisterArtist(cross(cur), name("Night Tapes"), "Dream pop from London."))
 	EditTrack(cross(cur), tr, "Midnight Drive", 2, "3:42", "Night Tapes", "audius:cp1t", "", "", "")
 	uassert.Equal(t, "Midnight Drive", TrackTitle(tr))

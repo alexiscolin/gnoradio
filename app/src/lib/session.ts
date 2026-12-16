@@ -18,8 +18,8 @@
 // about 0.07 GNOT fee + up to 0.9 deposit, a like 0.05 + 0.3): about a dozen
 // listener actions a day.
 
-import { CHAIN_ID, REALMS, RPC, type Call, type RealmPath, type SessionKey, type TxResult, qeval, sign } from "./gno";
-import { feeFor, gasFor } from "./gnokey";
+import { CHAIN_ID, Landed, REALMS, RPC, type Call, type RealmPath, type SessionKey, type TxResult, qeval, sign } from "./gno";
+import { FLOOR_PRICE, type GasPrice, feeFor, gasFor, gasPrice } from "./gnokey";
 
 export const DAYS = 7;
 export const DAILY_UGNOT = 10_000_000;
@@ -165,13 +165,13 @@ const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
  * number and sequence. The sign doc is the legacy one (fee as gas_wanted and
  * gas_fee), the only one mainnet verifies and one onyx still accepts.
  */
-export async function signCall(key: Uint8Array, master: string, c: Call, at: { accountNumber: string; sequence: string }, chainId = CHAIN_ID): Promise<Uint8Array> {
+export async function signCall(key: Uint8Array, master: string, c: Call, at: { accountNumber: string; sequence: string }, chainId = CHAIN_ID, price: GasPrice = FLOOR_PRICE): Promise<Uint8Array> {
   const { gno, tm2, signer, pub } = await keyOf(key);
   const gas = gasFor(c.func);
-  const fee = { gas_wanted: BigInt(gas), gas_fee: `${String(feeFor(gas))}ugnot` };
+  const fee = { gas_wanted: BigInt(gas), gas_fee: `${String(feeFor(gas, price))}ugnot` };
   const messages = [{
     type_url: "/vm.m_call",
-    value: gno.MsgCall.encode({ caller: master, send: "", max_deposit: "", pkg_path: c.pkg, func: c.func, args: [...c.args] }).finish(),
+    value: gno.MsgCall.encode({ caller: master, send: "", max_deposit: c.maxDeposit ? `${String(c.maxDeposit)}ugnot` : "", pkg_path: c.pkg, func: c.func, args: [...c.args] }).finish(),
   }];
   const doc = {
     chain_id: chainId,
@@ -195,7 +195,10 @@ export async function sessionCall(master: string, c: Call): Promise<TxResult> {
   const { gno, signer } = await keyOf(key);
   const sessionAddr = await signer.getAddress();
   // The session account holds its own number and sequence, under the master account.
-  const q = await rpc<{ response: { ResponseBase: AbciBase } }>("abci_query", { path: `auth/accounts/${master}/session/${sessionAddr}`, data: "" });
+  const [q, price] = await Promise.all([
+    rpc<{ response: { ResponseBase: AbciBase } }>("abci_query", { path: `auth/accounts/${master}/session/${sessionAddr}`, data: "" }),
+    gasPrice(),
+  ]);
   const found = q.response.ResponseBase;
   if (found.Error || !found.Data) {
     // Forget the key only when the chain says the session is gone (revoked elsewhere or expired: back to Adena);
@@ -207,12 +210,14 @@ export async function sessionCall(master: string, c: Call): Promise<TxResult> {
     throw new Error("Could not check Quick actions just now. Try again in a moment.");
   }
   const acc = gno.normalizeSessionAccount(JSON.parse(atob(found.Data)));
-  const tx = await signCall(key, master, c, { accountNumber: acc.account_number ?? "0", sequence: acc.sequence ?? "0" });
+  const tx = await signCall(key, master, c, { accountNumber: acc.account_number ?? "0", sequence: acc.sequence ?? "0" }, CHAIN_ID, price);
   const res = await rpc<Broadcast>("broadcast_tx_commit", { tx: b64(tx) });
   const failed = [res.check_tx.ResponseBase, res.deliver_tx.ResponseBase].find((r) => r.Error);
   if (failed) {
     if (failed.Log.includes("spend limit exceeded")) throw new Error(`Quick actions spent today's ${String(DAILY_UGNOT / 1e6)} GNOT. Turn them off to sign with Adena, or wait a day.`);
     if (/session expired|unknown session/.test(failed.Log)) forget(master);
+    // Refused in the block (deliver_tx): the fee this key signed is spent. At check_tx nothing was.
+    if (failed === res.deliver_tx.ResponseBase) throw new Landed(failed.Log || "The transaction failed on-chain.", feeFor(gasFor(c.func), price));
     throw new Error(failed.Log || "The transaction failed on-chain.");
   }
   return { hash: res.hash, height: res.height };

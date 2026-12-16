@@ -98,22 +98,26 @@ describe("a named pointer", () => {
 });
 
 describe("failures", () => {
-  it("are left alone for a minute, then two, never cached as missing, and asked again by themselves", async () => {
+  it("are left alone for 5 s, then 10, doubling up to ten minutes, never cached as missing, and asked again by themselves", async () => {
     vi.useFakeTimers();
     nameRefs(catalogOf([track(1, "audius:a")]));
     const bad = api({}, false);
     await want([{ id: 1 }], bad.f);
     expect(bad.asked).toHaveLength(1);
     await want([{ id: 1 }], bad.f);
-    vi.advanceTimersByTime(59_000);
+    vi.advanceTimersByTime(4_000);
     await want([{ id: 1 }], bad.f);
     expect(bad.asked).toHaveLength(1); // still backing off
-    await vi.advanceTimersByTimeAsync(2_000); // the pause is over: the screen need not change for it to ask again
+    await vi.advanceTimersByTimeAsync(1_200); // the pause is over: the screen need not change for it to ask again
     expect(bad.asked).toHaveLength(2);
-    await vi.advanceTimersByTimeAsync(119_000);
-    expect(bad.asked).toHaveLength(2); // the pause doubled: 2 minutes
-    await vi.advanceTimersByTimeAsync(2_000);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(bad.asked).toHaveLength(2); // the pause doubled: 10 s
+    await vi.advanceTimersByTimeAsync(1_200);
     expect(bad.asked).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    const n = bad.asked.length;
+    await vi.advanceTimersByTimeAsync(3_600_000);
+    expect(bad.asked.length - n).toBe(6); // bounded: once every ten minutes at most, and still asking
   });
 
   it("includes a 200 that is not a JSON object (a deploy without the function), and a platform that left ids out", async () => {
@@ -130,8 +134,46 @@ describe("failures", () => {
     expect(nameRefs(catalogOf([track(2, "jamendo:9")])).byId.get(2)?.title).toBe("Jamendo track"); // unknown: not dropped
     await want([{ id: 1 }], half.f);
     expect(half.asked).toHaveLength(1); // backing off, as for a failed call
-    await vi.advanceTimersByTimeAsync(61_000);
+    await vi.advanceTimersByTimeAsync(5_200);
     expect(half.asked).toHaveLength(2);
+  });
+
+  it("P1 a second caller while the bucket is on its way waits for it: the stream is there when it resolves, one request", async () => {
+    nameRefs(catalogOf([track(2, "jamendo:9")]));
+    let answer = (): void => undefined;
+    const asked: string[] = [];
+    const slow = ((url: string) => {
+      asked.push(url);
+      return new Promise<Response>((r) => { answer = () => { r(new Response(JSON.stringify({ "jamendo:9": { ...meta("J"), stream: "https://prod-1.storage.jamendo.com/?trackid=9" } }))); }; });
+    }) as unknown as typeof fetch;
+    const first = want([{ id: 2 }], slow);
+    let second = false;
+    void want([{ id: 2 }], slow).then(() => { second = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(second).toBe(false); // not before the answer: the player would find no source
+    answer();
+    await first;
+    await vi.waitFor(() => { expect(second).toBe(true); });
+    expect(mediaURLs("jamendo:9")).toEqual(["https://prod-1.storage.jamendo.com/?trackid=9"]);
+    expect(asked).toEqual(["/api/meta?bucket=0"]);
+  });
+
+  it("a pointer named while its bucket is on its way waits for that answer instead of asking the bucket again", async () => {
+    nameRefs(catalogOf([track(2, "jamendo:9")]));
+    let answer = (): void => undefined;
+    const asked: string[] = [];
+    const slow = ((url: string) => {
+      asked.push(url);
+      return new Promise<Response>((r) => { answer = () => { r(new Response(JSON.stringify({ "jamendo:9": meta("J"), "jamendo:7": meta("K") }))); }; });
+    }) as unknown as typeof fetch;
+    const first = want([{ id: 2 }], slow);
+    nameRefs(catalogOf([track(2, "jamendo:9"), track(3, "jamendo:7")])); // the fresh chain catalog brings track 3
+    const second = want([{ id: 3 }], slow);
+    answer();
+    await Promise.all([first, second]);
+    expect(asked).toEqual(["/api/meta?bucket=0"]);
+    expect(nameRefs(catalogOf([track(3, "jamendo:7")])).byId.get(3)?.title).toBe("K");
   });
 
   it("notify listeners only when answers were cached", async () => {
@@ -181,5 +223,54 @@ describe("Jamendo streams", () => {
     await want([{ id: 2 }], j.f); // the next want() fetches the bucket again
     expect(j.asked).toHaveLength(2);
     expect(mediaURLs("jamendo:9")).toEqual([STREAM]);
+  });
+});
+
+describe("names as shown", () => {
+  it("reads a platform's escaped names as text, once, however many times they were escaped", async () => {
+    const cat = catalogOf([track(1, "jamendo:1"), track(2, "jamendo:2")]);
+    nameRefs(cat);
+    const { f } = api({ "jamendo:1": meta("That&#039;s All I Need", "Mercury &amp;amp; The Architects"), "jamendo:2": meta("U &amp; I", "Mercury &amp; The Architects") });
+    await want([{ id: 1 }], f);
+    const out = nameRefs(cat);
+    expect(out.byId.get(1)).toMatchObject({ title: "That's All I Need", artistName: "Mercury & The Architects" });
+    expect(out.byId.get(2)?.title).toBe("U & I");
+    expect(out.artists.get(7)?.name).toBe("Mercury & The Architects");
+  });
+
+  it("drops a leading track number from every title, pointer or not, and leaves a clean catalog as it is", async () => {
+    const cat = catalogOf([track(1, "ipfs://a", "01 - Pose ton gun"), track(2, "ipfs://b", "173-246")]);
+    const out = nameRefs(cat);
+    expect(out.tracks.map((t) => t.title)).toEqual(["Pose ton gun", "173-246"]);
+    expect(out.byId.get(1)).toBe(out.tracks[0]);
+    expect(cat.byId.get(1)?.title).toBe("01 - Pose ton gun"); // the chain's record is untouched
+    const withRef = catalogOf([track(3, "jamendo:3"), track(4, "ipfs://c", "03. Bar")]);
+    nameRefs(withRef);
+    await want([{ id: 3 }], api({ "jamendo:3": meta("07 - F15") }).f);
+    expect(nameRefs(withRef).tracks.map((t) => t.title)).toEqual(["F15", "Bar"]);
+  });
+
+  it("keeps a bucket's names on screen while a failed stream is fetched again, even if that fetch fails", async () => {
+    vi.useFakeTimers();
+    const cat = catalogOf([track(1, "jamendo:1")]);
+    nameRefs(cat);
+    await want([{ id: 1 }], api({ "jamendo:1": { ...meta("Known", "Artist"), stream: "https://prod-1.storage.jamendo.com/?trackid=1" } }).f);
+    dropBucket(1);
+    expect(mediaURLs("jamendo:1")).toEqual([]); // the stream is gone, asked again
+    expect(nameRefs(cat).byId.get(1)).toMatchObject({ title: "Known", artistName: "Artist" });
+    let ok = false; // the function is down, then back
+    const asked: string[] = [];
+    const flaky = ((url: string) => {
+      asked.push(url);
+      return Promise.resolve(ok ? new Response(JSON.stringify({ "jamendo:1": { ...meta("Known", "Artist"), stream: "https://prod-1.storage.jamendo.com/?trackid=1&new" } })) : new Response("", { status: 429 }));
+    }) as unknown as typeof fetch;
+    await want([{ id: 1 }], flaky);
+    expect(asked).toHaveLength(1);
+    expect(nameRefs(cat).byId.get(1)).toMatchObject({ title: "Known", artistName: "Artist" }); // the last good names stay
+    dropBucket(1); // still no stream: nothing to drop, no loop
+    ok = true;
+    await vi.advanceTimersByTimeAsync(5_200); // the first retry comes after seconds, not a minute, by itself
+    expect(asked).toHaveLength(2);
+    expect(mediaURLs("jamendo:1")).toEqual(["https://prod-1.storage.jamendo.com/?trackid=1&new"]);
   });
 });

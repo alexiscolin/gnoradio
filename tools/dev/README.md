@@ -3,8 +3,9 @@
 A throwaway chain for the app: gnodev on `127.0.0.1:27157` (RPC) and `127.0.0.1:8911`
 (gnoweb), chain id `dev`, with the curated catalogue loaded. Never deploy anything from here.
 
-Needs the onyx-matched toolchain in `~/.cache/gno-toolchains/onyx-v1.5.0/` and the gno v1.5.0
-sources as GNOROOT (default: the Go module cache, `~/go/pkg/mod/github.com/gnolang/gno@v1.5.0`).
+Needs mainnet's toolchain (gno v1.8.1) in `~/.cache/gno-toolchains/mainnet-v1.8.1/` (`gno`,
+`gnodev`, `gnokey`; `GNO_TOOLCHAIN` overrides). The binaries find the v1.8.1 sources they were
+built from; set `GNOROOT` only to point elsewhere.
 
 ## 1. The catalogue (once, then after each curation change)
 
@@ -21,7 +22,7 @@ python3 tools/dev/seedgen.py                                            # -> gno
 ## 2. Start
 
 ```sh
-tools/dev/start.sh        # stops the previous devnet on 27157 only, then starts it
+tools/dev/start.sh        # stops the previous devnet on 27157 (a gnodev or gnoland only), then starts it
 ```
 
 Both owner addresses get 1,000,000 GNOT (`-add-account`). The devseed realm is loaded when it
@@ -37,14 +38,19 @@ Realms are `gno.land/r/gnoradio/...`.
    so `Run(25)` while it imports curated tracks (600-840M gas), then `Run(100)` for pointers
    (about 800M).
 4. `devseed/v0.GiveBack()`, then `catalog/v1.AcceptAdmin()`.
-5. Demo data the e2e tests use (test1):
-   - `catalog/v1.CreateAlbum(1, "<title>", "", "", 2024, "1,2,3")` (artist 1 owns tracks 1-3 when
-     its seed comes first; check with `TrackJSON`), `catalog/v1.PublishPlaylist("Night Drive", "<ids>")`;
+5. Demo data the e2e tests use (test1), in this order:
+   - `catalog/v1.SetBot` and `radio/v1.SetModBot` with the dev robot's public key (derived from
+     `BOT_SIGNING_KEY` in `app/.env.local`; never print the private key). First: `SetBot` voids
+     every pending claim, so a `Verify` made before it would never finalize;
+   - an album of artist 1's own tracks: the import interleaves artists, so its track ids are not
+     1-3. Read them, `gnokey query vm/qeval -data 'gno.land/r/gnoradio/catalog/v1.ArtistJSON(1)'
+     -remote 127.0.0.1:27157` (`"tracks":[…]`), then
+     `catalog/v1.CreateAlbum(1, "<title>", "", "", 2024, "<two or three of those ids>")`, and
+     `catalog/v1.PublishPlaylist("Night Drive", "<ids>")`;
    - `catalog/v1.RegisterArtist("Lea Kosmos", "Night synthwave & cassettes from Lyon.")`, two
      `radio/v1.PublishTrack(...)` for her (any ipfs CID; the audio is not real), and
-     `catalog/v1.Verify(<her id>, true)`;
-   - `catalog/v1.SetBot` and `radio/v1.SetModBot` with the dev robot's public key (derived from
-     `BOT_SIGNING_KEY` in `app/.env.local`; never print the private key);
+     `catalog/v1.Verify(<her id>, true)` (a public 72-hour claim: her tips and paid tickets open
+     after `catalog/v1.FinalizeClaim(<her id>)` once it is over; the e2e suite does not need them);
    - three `tickets/v1.CreateEvent(...)` as Lea (one free) and a `tickets/v1.BuyTicket` of the free
      one, so ticket 1 exists;
    - a few likes, a follow, `SetPromoShare(10)`, a `radio/v1.Queue(0, <track>)`.

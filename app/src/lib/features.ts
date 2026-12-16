@@ -3,6 +3,7 @@
 // realms do (docs/FEATURES.md); numbers come from the constants that enforce them.
 import type { Glyph } from "../components/Shapes";
 import { CHECK_IN } from "./concerts";
+import { CONCERTS } from "./gno";
 import { COSTS, NO_FEE, TREASURY_USE } from "./legal";
 import { gnot, UGNOT } from "./format";
 import { MAX_PROMO, PICK_PAY, promoSplit } from "./incentives";
@@ -91,12 +92,12 @@ export const audiences = (ticketFee: boolean): readonly Audience[] => [
       { g: "square", title: "A share of tips", line: `When an artist sets a promo share (0 to ${String(MAX_PROMO)}%, off by default), part of each tip made while your pick plays goes to you, and to whoever's link brought the tipper. It is shown before anyone signs.`, cta: "Top curators", go: { view: { k: "community" } } },
       { g: "square", title: "Tip an artist", line: TIP_LINE, cta: "Support an artist", go: { view: { k: "community" } } },
       { g: "circle", title: "Keep what you love", line: "Save tracks in your browser for free; like, follow artists and publish public playlists on-chain.", cta: "Make a playlist", go: { view: { k: "contribute", path: "listener" } } },
-      { g: "triangle", title: "Go to the concert", line: `Find concerts by city, day or price. Free or paid tickets; a paid ticket's price goes 100% to the artist${ticketFee ? ", plus a service fee" : ""}.`, cta: "Concerts", go: { view: { k: "concerts" } } },
+      ...(CONCERTS ? [{ g: "triangle", title: "Go to the concert", line: `Find concerts by city, day or price. Free or paid tickets; a paid ticket's price goes 100% to the artist${ticketFee ? ", plus a service fee" : ""}.`, cta: "Concerts", go: { view: { k: "concerts" } } }] as const : []),
     ],
     more: [
       { title: "Your pick on air", line: "When your pick starts, the browser can tell you (if you allow it); when it ends, you see the likes and tips it gained.", go: PICK },
       { title: "Your public page", line: "Your picks, curator rank and playlists, on one page you can share.", go: { view: { k: "me" } } },
-      { title: "Your tickets", line: "Show a ticket's QR code at the door, or give it to another wallet.", go: ME_TICKETS },
+      ...(CONCERTS ? [{ title: "Your tickets", line: "Show a ticket's QR code at the door, or give it to another wallet.", go: ME_TICKETS }] as const : []),
       { title: "Station jingles", line: "A short jingle when you tune in and at the top of each hour, matched to the genre on Main.", go: { view: { k: "stations", live: 0 } } },
       { title: "Media keys", line: "Play, pause and skip from the keyboard or the lock screen: next station on the radio, next track in the library.", go: { view: { k: "stations", live: 0 } } },
       { title: "Quick actions", line: `Turn on quick actions in the wallet card: a session signs for you until it expires (${String(DAYS)} days) or you turn it off; a daily cap limits its fees and deposits.`, go: { view: { k: "me" } } },
@@ -117,13 +118,13 @@ export const audiences = (ticketFee: boolean): readonly Audience[] => [
       { g: "square", title: "0% to GnoRadio", line: "Tips reach you and your collaborators in the same transaction. GnoRadio never holds them.", cta: "How tips work", go: { view: { k: "about" } } },
       { g: "quarter", title: "Reward your curators", line: `Choose a promo share from 0 to ${String(MAX_PROMO)}%: it goes to listeners who put your track on air and to whoever shared the link. Once you are verified.`, cta: "Set it in Me", go: ME_MUSIC },
       { g: "quarter", title: "Sponsor picks", line: `Fund a budget that refunds listeners who pick your tracks, ${REFUND}. A daily cap; withdraw what isn't reserved at any time. Once you are verified.`, cta: "Set it in Me", go: ME_MUSIC },
-      { g: "square", title: "Sell tickets", line: "Free or paid NFT tickets. The price goes 100% to you; fans check in at the door with a QR code.", cta: "Concerts", go: { view: { k: "concerts" } } },
+      ...(CONCERTS ? [{ g: "square", title: "Sell tickets", line: "Free or paid NFT tickets. The price goes 100% to you; fans check in at the door with a QR code.", cta: "Concerts", go: { view: { k: "concerts" } } }] as const : []),
       { g: "triangle", title: "Stay in control", line: "Edit your tracks; hide and show again your tracks, albums or profile. Every moderation removal carries a public reason.", cta: "Your music", go: ME_MUSIC },
     ],
     more: [
-      { title: "Announce a concert", line: "Set the venue, date, price and seats in a form on gno.land.", go: { href: txURL("tickets", "CreateEvent") } },
+      ...(CONCERTS ? [{ title: "Announce a concert", line: "Set the venue, date, price and seats in a form on gno.land.", go: { href: txURL("tickets", "CreateEvent") } }] as const : []),
       { title: "Make an album", line: "Group your tracks into an album, in a form on gno.land.", go: { href: txURL("catalog", "CreateAlbum") } },
-      { title: "Check in at the door", line: CHECK_IN, go: { view: { k: "concerts" } } },
+      ...(CONCERTS ? [{ title: "Check in at the door", line: CHECK_IN, go: { view: { k: "concerts" } } }] as const : []),
       { title: "Imported already?", line: IMPORTED, go: { view: { k: "contribute", path: "claim" } } },
     ],
   },
@@ -134,7 +135,7 @@ export const moneyRows = ({ support, ticketFee }: Fees): readonly (readonly [str
   ["Tip to an artist", "0% to GnoRadio", `Split with collaborators as the artist declared it. The artist's promo share (0 to ${String(MAX_PROMO)}%, off until the artist sets it) goes to the listener who picked it on air and whoever shared the link.`],
   ["Free pick", "Paid by the artist", `The artist's budget refunds your pick once it has played in full (${String(PICK_PAY.def)} GNOT by default, enough that it costs you nothing). Collect it within 7 days. For wallets with some pick history, a few a day.`],
   ...(support ? [["Optional, on top of a tip", "+10% to the treasury", `Off by default. ${TREASURY_USE}`] as const] : []),
-  ["Paid concert ticket", "Price to the artist", `The ticket price goes 100% to the artist${ticketFee ? "; a service fee is added, for the treasury" : ""}. The artist runs the concert: if it is cancelled, ask them for a refund.`],
+  ...(CONCERTS ? [["Paid concert ticket", "Price to the artist", `The ticket price goes 100% to the artist${ticketFee ? "; a service fee is added, for the treasury" : ""}. The artist runs the concert: if it is cancelled, ask them for a refund.`] as const] : []),
   ...(support ? [["Direct support", "To the treasury", `${TREASURY_USE} ${COSTS}`] as const] : ticketFee ? [] : [["GnoRadio fee", "None", NO_FEE] as const]),
   ["Storage deposit", "Locked by gno.land", "Returned to whoever's transaction frees the data, e.g. your own Unlike."],
 ];

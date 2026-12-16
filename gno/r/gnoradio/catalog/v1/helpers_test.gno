@@ -5,6 +5,7 @@ import (
 	"chain/banker"
 	"testing"
 
+	"gno.land/p/gnoradio/store/v0"
 	"gno.land/p/gnoradio/text/v0"
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/r/gnoradio/data"
@@ -59,6 +60,33 @@ func syncVault() {
 	}
 }
 
+// keeper is the data realm's guardian once guard runs: a key apart from
+// the owner, which FundPromo requires.
+var keeper = testutils.TestAddress("guardian")
+
+// setGuardian hands the data realm's guardian role to g, as the guardian
+// does (offer, then accept).
+func setGuardian(cur realm, g address) {
+	if data.Guardian() == g {
+		return
+	}
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	data.GuardianOffer(cross(cur), g)
+	testing.SetRealm(testing.NewUserRealm(g))
+	data.GuardianAccept(cross(cur))
+}
+
+// assignLater hands an unclaimed profile to w, as the admin does:
+// AssignArtist makes a pending claim, FinalizeClaim applies it
+// once its wait is over (backdated here; TestAssignDelayed waits for real).
+func assignLater(cur realm, aid int, w address) {
+	testing.SetRealm(testing.NewUserRealm(boss))
+	AssignArtist(cross(cur), aid, w)
+	seed(cur, cClaims, store.Pad(aid), store.Rec(w.String(), "", "0", text.Itoa(getClaim(rd(), aid).Gen)))
+	testing.SetRealm(testing.NewUserRealm(w))
+	FinalizeClaim(cross(cur), aid)
+}
+
 // artist registers a new artist for a new wallet.
 func artist(cur realm, tag string) (address, int) {
 	w := who(tag)
@@ -93,11 +121,13 @@ func EditTrack(cur realm, trackID int, title string, genre int, duration, credit
 	EditFor(cross(cur), by, trackID, title, genre, duration, credits, audio, audioSHA, cover, coverSHA)
 }
 
-// verified marks an artist as verified, as FinalizeClaim would (the cert
-// filetest covers the flow).
+// verified verifies an owned artist the moderator's way, Verify then
+// FinalizeClaim, the claim dated claimDelay back so the test clock stays put.
 func verified(cur realm, artistID int) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	Verify(cross(cur), artistID, true)
+	seed(cur, cClaims, store.Pad(artistID), store.With(rd().val(cClaims, store.Pad(artistID)), 2, "0"))
+	FinalizeClaim(cross(cur), artistID)
 }
 
 // promoTrack publishes a verified track of a new artist with a 30%

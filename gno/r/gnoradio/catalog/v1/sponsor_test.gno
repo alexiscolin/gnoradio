@@ -12,6 +12,7 @@ import (
 
 // fund sends n ugnot to FundPromo as who, the way a wallet does.
 func fund(cur realm, who address, n int64) {
+	setGuardian(cur, keeper)
 	syncVault()
 	testing.IssueCoins(realmAddr, ugnots(n))
 	testing.SetOriginSend(ugnots(n))
@@ -68,6 +69,13 @@ func withdraw(cur realm, funder address, artistID int) {
 func TestFundPromo(cur realm, t *testing.T) {
 	alice, _, aid, _ := promoTrack(cur)
 	carol, dave := who("carol"), who("dave")
+	// No coins in the vault while the owner is also the guardian.
+	setGuardian(cur, dataOwner)
+	testing.SetOriginSend(ugnots(ugnot))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "guardian is a key apart from its owner", func() { FundPromo(cross(cur)) })
+	testing.SetOriginSend(nil)
+	setGuardian(cur, keeper)
 	// Guards: coins only from a wallet call, in ugnot, within bounds, from a verified owner.
 	testing.SetOriginSend(ugnots(ugnot))
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/evil/proxy"))
@@ -276,7 +284,7 @@ func TestPromoOwnershipChange(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	aid := CreateArtist(cross(cur), OriginCurated, name("Handed Over"), "", "")
 	tid := ImportTrack(cross(cur), aid, "Handed Song", 5, "2:00", "CC0", "", ia, sha, "", "", "https://archive.org/details/h", "Handed Over")
-	AssignArtist(cross(cur), aid, fan1)
+	assignLater(cur, aid, fan1)
 	fund(cur, fan1, ugnot)
 	end := now() + 300
 	reserve(cur, tid, carol, end)
@@ -284,7 +292,7 @@ func TestPromoOwnershipChange(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	ResetOwner(cross(cur), aid)
 	uassert.Equal(t, int64(0), PromoOffer(aid))
-	AssignArtist(cross(cur), aid, fan2)
+	assignLater(cur, aid, fan2)
 	// The old funder's budget no longer sponsors the new owner's tracks.
 	uassert.Equal(t, int64(0), PromoOffer(aid))
 	uassert.AbortsContains(t, cur, "nothing of yours", func() { withdraw(cur, fan2, aid) })
@@ -307,7 +315,7 @@ func TestPromoBackToSameFunder(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	aid := CreateArtist(cross(cur), OriginCurated, name("Round Trip"), "", "")
 	tid := ImportTrack(cross(cur), aid, "Round Song", 5, "2:00", "CC0", "", ia, sha, "", "", "https://archive.org/details/r", "Round Trip")
-	AssignArtist(cross(cur), aid, fan1)
+	assignLater(cur, aid, fan1)
 	fund(cur, fan1, ugnot)
 	end := now() + 300
 	reserve(cur, tid, carol, end)
@@ -316,7 +324,7 @@ func TestPromoBackToSameFunder(cur realm, t *testing.T) {
 	for _, owner := range []address{fan2, fan1} { // there and back
 		testing.SetRealm(testing.NewUserRealm(boss))
 		ResetOwner(cross(cur), aid)
-		AssignArtist(cross(cur), aid, owner)
+		assignLater(cur, aid, owner)
 		fund(cur, owner, ugnot)
 	}
 	uassert.Equal(t, 2, gen(tid))

@@ -2,6 +2,7 @@ package data
 
 import (
 	"chain"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -29,7 +30,8 @@ func reset() {
 	paused, proposed, ready, at = [4]bool{}, [4]string{}, [4]bool{}, 0
 	colls, past, nColls = map[string]*bptree.BPTree{}, bptree.NewBPTree32(), [4]int{}
 	vault, vaultTotal = bptree.NewBPTree32(), 0
-	nextGuardian, guardianAt = "", 0
+	nextGuardian, guardianAt, guardianSlow, vetoed = "", 0, false, false
+	nextOwner, ownerAt, endorsed = "", 0, false
 	frozen, frozeAt = 0, 0
 	start(dev)
 }
@@ -149,6 +151,8 @@ func TestPauseResumeRenounce(cur realm, t *testing.T) {
 	// a pause keeps the pending release; Renounce waits for a resume
 	testing.SetRealm(testing.NewUserRealm(dev))
 	Propose(cross(cur), "radio", radio2)
+	Offer(cross(cur), nobody())
+	testing.SkipHeights(blocksIn(HANDOVER))
 	uassert.AbortsContains(t, cur, "resume every role first", func() { Renounce(cross(cur)) })
 	Pause(cross(cur), "", false)
 	uassert.Equal(t, radio2, proposed[1])
@@ -158,6 +162,7 @@ func TestPauseResumeRenounce(cur realm, t *testing.T) {
 	// Renounce drops the release and ends every owner and guardian power
 	testing.SetRealm(testing.NewUserRealm(dev))
 	Renounce(cross(cur))
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"","ownerAt":0,"ownerEndorsed":false,`))
 	uassert.Equal(t, "", proposed[1])
 	uassert.Equal(t, address(""), Owner())
 	uassert.AbortsContains(t, cur, "owner only", func() { Pause(cross(cur), "", true) }) // dev is still the guardian
@@ -167,40 +172,179 @@ func TestPauseResumeRenounce(cur realm, t *testing.T) {
 	Set(cross(cur), "catalog/meta", "k", "y")
 }
 
-func TestOwnerTwoStep(cur realm, t *testing.T) {
+// nobody is the renounce's offer: this realm's own address.
+func nobody() address { return chain.PackageAddress(self) }
+
+// renounce gives the owner role up: Offer to nobody, HANDOVER in public, Renounce.
+func renounce(cur realm) {
+	testing.SetRealm(testing.NewUserRealm(Owner()))
+	Offer(cross(cur), nobody())
+	testing.SkipHeights(blocksIn(HANDOVER))
+	Renounce(cross(cur))
+}
+
+// handOver gives the owner role to to: Offer, HANDOVER in public, Accept.
+func handOver(cur realm, to address) {
+	testing.SetRealm(testing.NewUserRealm(Owner()))
+	Offer(cross(cur), to)
+	testing.SkipHeights(blocksIn(HANDOVER))
+	testing.SetRealm(testing.NewUserRealm(to))
+	Accept(cross(cur))
+}
+
+func TestOwnerHandover(cur realm, t *testing.T) {
 	reset()
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "owner only", func() { Offer(cross(cur), alice) })
 	testing.SetRealm(testing.NewUserRealm(dev))
+	uassert.AbortsContains(t, cur, "not an address", func() { Offer(cross(cur), address(strings.ToUpper(alice.String()))) })
 	Offer(cross(cur), alice)
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"`+alice.String()+`","ownerAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,`))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "takes over at", func() { Accept(cross(cur)) }) // not at once
 	testing.SetRealm(testing.NewUserRealm(bob))
 	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
+
+	// offering to the owner or "" withdraws; a new offer replaces the old one
 	testing.SetRealm(testing.NewUserRealm(dev))
-	Offer(cross(cur), dev) // cancels
+	Offer(cross(cur), dev)
+	testing.SkipHeights(blocksIn(HANDOVER))
 	testing.SetRealm(testing.NewUserRealm(alice))
 	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
 	testing.SetRealm(testing.NewUserRealm(dev))
-	Offer(cross(cur), alice)
-	uassert.Equal(t, dev, Owner()) // nothing changes before Accept
+	Offer(cross(cur), bob)
+	Offer(cross(cur), "")
+	Offer(cross(cur), bob)
+	testing.SkipHeights(blocksIn(HANDOVER) / 2)
+	Offer(cross(cur), alice) // restarts the clock
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
+	testing.SkipHeights(blocksIn(HANDOVER) - 2)
 	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "takes over at", func() { Accept(cross(cur)) })
+	uassert.Equal(t, dev, Owner()) // the owner keeps every power meanwhile
+	testing.SkipHeights(2)
 	Accept(cross(cur))
 	uassert.Equal(t, alice, Owner())
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"","ownerAt":0,`))
+	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
 	testing.SetRealm(testing.NewUserRealm(dev))
 	uassert.AbortsContains(t, cur, "owner only", func() { Propose(cross(cur), "catalog", cat2) })
 	// a realm owner (a multisig) works the same way
+	ms := chain.PackageAddress("gno.land/r/team/multisig")
 	testing.SetRealm(testing.NewUserRealm(alice))
-	Offer(cross(cur), chain.PackageAddress("gno.land/r/team/multisig"))
+	Offer(cross(cur), ms)
+	testing.SkipHeights(blocksIn(HANDOVER))
 	testing.SetRealm(testing.NewCodeRealm("gno.land/r/team/multisig"))
 	Accept(cross(cur))
 	Propose(cross(cur), "catalog", cat2)
+
+	// a renounce replaces a pending handover, which nobody can then accept
+	handOver(cur, alice)
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Offer(cross(cur), bob)
+	testing.SkipHeights(blocksIn(HANDOVER))
+	uassert.AbortsContains(t, cur, "Offer the owner role to "+nobody().String()+" first", func() { Renounce(cross(cur)) })
+	renounce(cur)
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
+	uassert.Equal(t, address(""), Owner())
+}
+
+// The guardian vetoes an owner change or a guardian replacement; once it
+// vetoed one, the next replacement waits SLOW and cannot be vetoed.
+func TestGuardianVeto(cur realm, t *testing.T) {
+	reset()
+	gd, mallory := testutils.TestAddress("guard"), testutils.TestAddress("mallory")
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianOffer(cross(cur), gd)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	GuardianAccept(cross(cur)) // dev owns, gd guards
+
+	// only the guardian vetoes, only what is pending
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Offer(cross(cur), alice)
+	uassert.AbortsContains(t, cur, "guardian only", func() { Veto(cross(cur), "owner", alice) })
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, `veto "owner" or "guardian"`, func() { Veto(cross(cur), "release", alice) })
+	uassert.AbortsContains(t, cur, "no guardian change pending", func() { Veto(cross(cur), "guardian", alice) })
+	testing.SetOriginSend(chain.Coins{{"ugnot", 1}})
+	uassert.AbortsContains(t, cur, "takes no coins", func() { Veto(cross(cur), "owner", alice) })
+	testing.SetOriginSend(nil)
+	Veto(cross(cur), "owner", alice)
+	uassert.AbortsContains(t, cur, "no owner change pending", func() { Veto(cross(cur), "owner", alice) })
+	testing.SkipHeights(blocksIn(HANDOVER))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
+	uassert.False(t, vetoed) // an owner veto never slows a replacement
+
+	// a stolen owner key (mallory holds dev's key): no Offer+Accept at
+	// once, and its replacement of the guardian is vetoed
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Offer(cross(cur), mallory)
+	testing.SetRealm(testing.NewUserRealm(mallory))
+	uassert.AbortsContains(t, cur, "takes over at", func() { Accept(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(gd))
+	Veto(cross(cur), "owner", mallory)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), mallory)
+	uassert.True(t, strings.Contains(Writers(), `"guardianAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"guardianVetoable":true,`))
+	testing.SetRealm(testing.NewUserRealm(gd))
+	Veto(cross(cur), "guardian", mallory)
+	uassert.True(t, strings.Contains(Writers(), `"nextGuardian":"","guardianAt":0,"guardianVetoable":false,`))
+
+	// the next replacement waits SLOW, public and unvetoable; withdrawing
+	// and announcing again does not make it vetoable
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), mallory)
+	GuardianReplace(cross(cur), "")
+	GuardianReplace(cross(cur), mallory)
+	uassert.True(t, strings.Contains(Writers(), `"guardianAt":`+strconv.FormatInt(now()+SLOW, 10)+`,"guardianVetoable":false,`))
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "cannot be vetoed", func() { Veto(cross(cur), "guardian", mallory) })
+	testing.SkipHeights(blocksIn(HANDOVER))
+	uassert.Equal(t, gd, Guardian())
+	testing.SkipHeights(blocksIn(SLOW - HANDOVER))
+	uassert.Equal(t, mallory, Guardian())
+	uassert.AbortsContains(t, cur, "guardian only", func() { Veto(cross(cur), "owner", mallory) })
+
+	// once a replacement took over, the next one is vetoable again
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), gd)
+	uassert.False(t, vetoed)
+	uassert.True(t, strings.Contains(Writers(), `"guardianAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"guardianVetoable":true,`))
+	testing.SetRealm(testing.NewUserRealm(mallory))
+	Veto(cross(cur), "guardian", gd)
+}
+
+// A lost guardian (renounced) is replaced HANDOVER later, nobody vetoes; with
+// owner and guardian both lost nothing moves, and the rules go on.
+func TestLostGuardian(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianRenounce(cross(cur))
+	GuardianReplace(cross(cur), bob)
+	uassert.True(t, strings.Contains(Writers(), `"guardian":"","pendingGuardian":"","nextGuardian":"`+bob.String()+`","guardianAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"guardianVetoable":false,`))
+	testing.SkipHeights(blocksIn(HANDOVER))
+	uassert.Equal(t, bob, Guardian())
+
+	renounce(cur)
+	testing.SetRealm(testing.NewUserRealm(bob))
+	GuardianRenounce(cross(cur))
+	uassert.AbortsContains(t, cur, "owner only", func() { Offer(cross(cur), bob) })
+	uassert.AbortsContains(t, cur, "owner only", func() { GuardianReplace(cross(cur), bob) })
+	uassert.AbortsContains(t, cur, "guardian only", func() { Veto(cross(cur), "owner", bob) })
+	testing.SetRealm(testing.NewCodeRealm(cat1))
+	Make(cross(cur), "catalog/meta")
+	Set(cross(cur), "catalog/meta", "k", "v")
 }
 
 // The guardian pauses and cancels, nothing else. A stolen owner key alone
 // can neither remove nor replace it.
 func TestGuardian(cur realm, t *testing.T) {
 	reset()
-	testing.SetRealm(testing.NewUserRealm(dev))
-	Offer(cross(cur), alice)
+	handOver(cur, alice) // alice owns, dev guards
 	testing.SetRealm(testing.NewUserRealm(alice))
-	Accept(cross(cur)) // alice owns, dev guards
 	Propose(cross(cur), "catalog", cat2)
 
 	// the owner cannot touch the guardian role
@@ -236,8 +380,7 @@ func TestGuardian(cur realm, t *testing.T) {
 	uassert.Equal(t, bob, Guardian())
 
 	// once the owner renounced, the guardian cannot pause (nobody could resume)
-	testing.SetRealm(testing.NewUserRealm(alice))
-	Renounce(cross(cur))
+	renounce(cur)
 	testing.SetRealm(testing.NewUserRealm(bob))
 	uassert.AbortsContains(t, cur, "owner only", func() { Pause(cross(cur), "", true) })
 }
@@ -353,8 +496,8 @@ func TestIsGnoRadio(t *testing.T) {
 }
 
 // A stolen guardian key takes the role (offer to itself, accept) and vetoes:
-// the owner replaces it after 2x DELAY, and the thief can neither cancel nor
-// outrun that. The guardian still cannot touch the owner.
+// the owner replaces it after SLOW at most, and the thief can veto only the
+// first replacement. The guardian still cannot touch the owner.
 func TestThiefGuardianIsReplaced(cur realm, t *testing.T) {
 	reset()
 	mallory := testutils.TestAddress("mallory")
@@ -379,15 +522,20 @@ func TestThiefGuardianIsReplaced(cur realm, t *testing.T) {
 	Propose(cross(cur), "catalog", cat2)
 	uassert.True(t, strings.Contains(Writers(), `"nextGuardian":"`+bob.String()+`","guardianAt":`))
 
-	// the thief cancels releases and re-pauses, but cannot stop the replacement
+	// the thief vetoes the first replacement; the next one it cannot stop
 	testing.SetRealm(testing.NewUserRealm(mallory))
+	Veto(cross(cur), "guardian", bob)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), bob)
+	testing.SetRealm(testing.NewUserRealm(mallory))
+	uassert.AbortsContains(t, cur, "cannot be vetoed", func() { Veto(cross(cur), "guardian", bob) })
 	Cancel(cross(cur))
 	uassert.AbortsContains(t, cur, "no release pending", func() { Cancel(cross(cur)) })
 	Pause(cross(cur), "", true)
 	uassert.AbortsContains(t, cur, "owner only", func() { GuardianReplace(cross(cur), mallory) })
 	GuardianOffer(cross(cur), alice) // a pending offer dies with the role
 	uassert.Equal(t, mallory, Guardian())
-	testing.SkipHeights(blocksIn(2*DELAY) - 2)
+	testing.SkipHeights(blocksIn(SLOW) - 2)
 	uassert.Equal(t, mallory, Guardian())
 	testing.SkipHeights(2)
 	uassert.Equal(t, bob, Guardian())
@@ -407,9 +555,166 @@ func TestThiefGuardianIsReplaced(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(dev))
 	GuardianReplace(cross(cur), mallory)
 	GuardianReplace(cross(cur), "")
-	testing.SkipHeights(blocksIn(2 * DELAY))
+	testing.SkipHeights(blocksIn(HANDOVER))
 	uassert.Equal(t, bob, Guardian())
 	testing.SetRealm(testing.NewUserRealm(bob))
 	uassert.AbortsContains(t, cur, "owner only", func() { Offer(cross(cur), bob) })
 	uassert.AbortsContains(t, cur, "owner only", func() { Renounce(cross(cur)) })
+}
+
+// guarded deploys with dev as the owner and gd as a separate guardian.
+func guarded(cur realm) address {
+	reset()
+	gd := testutils.TestAddress("guard")
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianOffer(cross(cur), gd)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	GuardianAccept(cross(cur))
+	return gd
+}
+
+// A stolen owner key cannot renounce at once: renouncing is an owner change
+// to this realm's own address, HANDOVER in public, and the guardian vetoes it.
+func TestRenounceIsAnOwnerChange(cur realm, t *testing.T) {
+	gd := guarded(cur)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	uassert.AbortsContains(t, cur, "Offer the owner role to "+nobody().String()+" first", func() { Renounce(cross(cur)) })
+	Offer(cross(cur), nobody())
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"`+nobody().String()+`","ownerAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"ownerEndorsed":false,`))
+	testing.SkipHeights(blocksIn(HANDOVER) - 2)
+	uassert.AbortsContains(t, cur, "renouncing takes over at", func() { Renounce(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "a renounce is not endorsed", func() { Endorse(cross(cur), nobody()) })
+	Veto(cross(cur), "owner", nobody())
+	testing.SkipHeights(2)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	uassert.AbortsContains(t, cur, "first", func() { Renounce(cross(cur)) })
+	uassert.Equal(t, dev, Owner())
+	uassert.Equal(t, gd, Guardian())
+
+	// unvetoed, it completes HANDOVER later; nobody can Accept it meanwhile
+	Offer(cross(cur), nobody())
+	testing.SkipHeights(blocksIn(HANDOVER))
+	testing.SetRealm(testing.NewCodeRealm(self))
+	uassert.AbortsContains(t, cur, "nothing offered to you", func() { Accept(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "owner only", func() { Renounce(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Renounce(cross(cur))
+	uassert.Equal(t, address(""), Owner())
+}
+
+// A stolen copy of the owner key cannot block a rotation by re-offering:
+// the guardian endorses the legitimate offer, which then stands until Accept
+// or the guardian's veto; Accept clears the lock.
+func TestEndorseLocksTheOffer(cur realm, t *testing.T) {
+	gd := guarded(cur)
+	fresh, mallory := testutils.TestAddress("fresh"), testutils.TestAddress("mallory")
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Offer(cross(cur), fresh)
+	testing.SetRealm(testing.NewUserRealm(alice))
+	uassert.AbortsContains(t, cur, "guardian only", func() { Endorse(cross(cur), fresh) })
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "no owner change to "+mallory.String()+" pending", func() { Endorse(cross(cur), mallory) })
+	uassert.AbortsContains(t, cur, "no owner change to  pending", func() { Endorse(cross(cur), "") })
+	testing.SetOriginSend(chain.Coins{{"ugnot", 1}})
+	uassert.AbortsContains(t, cur, "takes no coins", func() { Endorse(cross(cur), fresh) })
+	testing.SetOriginSend(nil)
+	Endorse(cross(cur), fresh)
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"`+fresh.String()+`","ownerAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"ownerEndorsed":true,`))
+
+	// the thief (dev's key) can neither replace, withdraw nor renounce
+	testing.SetRealm(testing.NewUserRealm(dev))
+	uassert.AbortsContains(t, cur, "endorsed the owner change to "+fresh.String(), func() { Offer(cross(cur), mallory) })
+	uassert.AbortsContains(t, cur, "endorsed", func() { Offer(cross(cur), "") })
+	uassert.AbortsContains(t, cur, "endorsed", func() { Offer(cross(cur), dev) })
+	uassert.AbortsContains(t, cur, "endorsed", func() { Offer(cross(cur), nobody()) })
+	uassert.AbortsContains(t, cur, "first", func() { Renounce(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(fresh))
+	uassert.AbortsContains(t, cur, "takes over at", func() { Accept(cross(cur)) }) // no shortcut
+	testing.SkipHeights(blocksIn(HANDOVER))
+	Accept(cross(cur))
+	uassert.Equal(t, fresh, Owner())
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"","ownerAt":0,"ownerEndorsed":false,`))
+	testing.SetRealm(testing.NewUserRealm(dev))
+	uassert.AbortsContains(t, cur, "owner only", func() { Offer(cross(cur), mallory) })
+	testing.SetRealm(testing.NewUserRealm(fresh))
+	Offer(cross(cur), alice) // the lock ended with Accept
+	Offer(cross(cur), "")
+
+	// the guardian's veto ends the lock too
+	Offer(cross(cur), alice)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	Endorse(cross(cur), alice)
+	Veto(cross(cur), "owner", alice)
+	uassert.False(t, endorsed)
+	testing.SetRealm(testing.NewUserRealm(fresh))
+	Offer(cross(cur), bob)
+}
+
+// A guardian gone bad that endorses an offer nobody accepts blocks owner
+// changes only until the owner replaced it (at most HANDOVER + SLOW): the
+// replaced guardian's endorsement ends with it.
+func TestBadEndorsementEndsWithTheGuardian(cur realm, t *testing.T) {
+	gd := guarded(cur)
+	lost := testutils.TestAddress("lost")
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Offer(cross(cur), lost)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	Endorse(cross(cur), lost)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), bob)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	Veto(cross(cur), "guardian", bob)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), bob) // SLOW, unvetoable
+	testing.SkipHeights(blocksIn(SLOW) - 2)
+	uassert.AbortsContains(t, cur, "endorsed", func() { Offer(cross(cur), alice) })
+	testing.SkipHeights(2)
+	Offer(cross(cur), alice)
+	uassert.Equal(t, bob, Guardian())
+	uassert.True(t, strings.Contains(Writers(), `"pendingOwner":"`+alice.String()+`","ownerAt":`+strconv.FormatInt(now()+HANDOVER, 10)+`,"ownerEndorsed":false,`))
+}
+
+// A veto names its target: if the owner swaps the pending change just
+// before the veto lands, the veto is refused instead of dropping the wrong
+// one, and a refused guardian veto does not slow the next replacement.
+func TestVetoNamesItsTarget(cur realm, t *testing.T) {
+	gd := guarded(cur)
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Offer(cross(cur), alice)
+	Offer(cross(cur), bob) // swapped in the same block as the veto
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "the pending owner change is to "+bob.String()+", not "+alice.String(), func() { Veto(cross(cur), "owner", alice) })
+	uassert.AbortsContains(t, cur, "no owner change to "+alice.String()+" pending", func() { Endorse(cross(cur), alice) }) // nor endorse it
+	uassert.False(t, endorsed)
+	uassert.Equal(t, bob, nextOwner)
+	Veto(cross(cur), "owner", bob)
+	uassert.Equal(t, address(""), nextOwner)
+
+	testing.SetRealm(testing.NewUserRealm(dev))
+	GuardianReplace(cross(cur), alice)
+	GuardianReplace(cross(cur), bob)
+	testing.SetRealm(testing.NewUserRealm(gd))
+	uassert.AbortsContains(t, cur, "the pending guardian change is to "+bob.String()+", not "+alice.String(), func() { Veto(cross(cur), "guardian", alice) })
+	uassert.False(t, vetoed)
+	uassert.Equal(t, bob, nextGuardian)
+	Veto(cross(cur), "guardian", bob)
+	uassert.True(t, vetoed)
+}
+
+// Accept leaves the old owner's release and guardian replacement in place:
+// the new owner withdraws either in one call, and dropping a SLOW
+// replacement would restart its month.
+func TestAcceptKeepsOtherPendingChanges(cur realm, t *testing.T) {
+	reset()
+	testing.SetRealm(testing.NewUserRealm(dev))
+	Propose(cross(cur), "catalog", cat2)
+	GuardianReplace(cross(cur), bob)
+	handOver(cur, alice)
+	uassert.Equal(t, cat2, proposed[0])
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Cancel(cross(cur))
+	GuardianReplace(cross(cur), "")
+	uassert.Equal(t, address(""), nextGuardian)
 }

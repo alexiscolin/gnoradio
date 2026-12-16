@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { register, start as startAnalytics, track } from "./lib/analytics";
-import { CHAIN_ID } from "./lib/gno";
+import { CHAIN_ID, CONCERTS } from "./lib/gno";
 import { MiniPlayer, MobileTop, Sidebar, TabBar } from "./components/Chrome";
 import { GnokeySheet } from "./components/GnokeySheet";
 import { jumpTo } from "./components/common";
@@ -10,6 +10,7 @@ import { PickNext } from "./components/PickNext";
 import { Splash } from "./components/Splash";
 import { SupportSheet, type SupportTarget } from "./components/SupportSheet";
 import { loadCatalog, type Touched, touchedBy, viewName } from "./lib/catalog";
+import { holdProbes } from "./lib/playable";
 import { useNamedRefs } from "./lib/refs";
 import { EMPTY_SUPPORT, loadActivity, loadFees, loadSupport } from "./lib/community";
 import { changesFees, FeesContext, retryDelay, UNKNOWN_FEES } from "./lib/fees";
@@ -141,6 +142,8 @@ export default function App() {
   const fetchTrack = useCallback((id: number) => { if (!booting.current) refresh({ tracks: [id], artists: [] }); }, [refresh]);
   const player = usePlayer(cat, fetchTrack);
   const { toggle, toggleMute, nudge } = player;
+  // A page's audio probes wait while a track loads: they would fetch beside it and delay its first sound.
+  useEffect(() => { holdProbes(player.buffering); }, [player.buffering]);
   // Space plays/pauses, M mutes, arrows seek in Library mode. Keys typed into a field or on a control are left alone.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -191,6 +194,8 @@ export default function App() {
     return () => { window.clearTimeout(id); };
   }, [cat]);
 
+  // One page per screen: Stations stays the same page while the station in its address changes (/live/3 to /live/8).
+  const pageKey = view.k === "stations" ? "stations" : viewToPath(view);
   // A new screen: focus its title (or the content), so keyboard and screen-reader users land on it, not on <body>.
   const firstView = useRef(true);
   useEffect(() => {
@@ -202,7 +207,7 @@ export default function App() {
       target.focus({ preventScroll: true });
     });
     return () => { window.cancelAnimationFrame(id); };
-  }, [view]);
+  }, [pageKey]);
 
   const poster = splash === "done" ? null : <Splash ready={cat !== null} error={loadError} onLeave={onSplashLeave} onDone={onSplashDone} onRetry={() => { setLoadError(""); refresh(); }} />;
   if (!cat) return poster;
@@ -216,11 +221,12 @@ export default function App() {
     {poster}
     <div className={`shell${intro ? " reveal" : ""}`}>
       <a className="skip" href="#content">Skip to content</a>
+      <a className="skip skip-player" href="#listen">Skip to the player</a>
       <MobileTop actions={actions} isAdmin={isAdmin} go={go} />
       <Sidebar view={view} go={go} actions={actions} isAdmin={isAdmin} />
       <main className="main" id="content" tabIndex={-1}>
-        <div className="view" key={viewToPath(view)}>
-        {renderView({ view, from, cat, player, actions, go, saved, activity, support, now, openSupport: setSupportTarget, openPick, isAdmin, me: wallet })}
+        <div className="view" key={pageKey}>
+        {renderView({ view, from, cat, player, actions, go, setView, saved, activity, support, now, openSupport: setSupportTarget, openPick, isAdmin, me: wallet })}
         </div>
       </main>
       <NowPlaying cat={cat} player={player} actions={actions} saved={saved} open={sheet} onClose={closeSheet} go={go} openSupport={setSupportTarget} openPick={openPick} />
@@ -230,7 +236,7 @@ export default function App() {
         <PickNext cat={cat} station={pick.station} suggest={pick.track} me={wallet} pending={actions.pending} notice={actions.toast} onPick={actions.queue} onClose={() => { setPick(null); }} go={go} />
       )}
       {supportTarget && (
-        <SupportSheet target={supportTarget} codeURL={codeURLFor(supportTarget)} me={wallet} referrer={sessionRef()} onClose={() => { setSupportTarget(null); }} onTip={actions.tip} onSupport={actions.support} />
+        <SupportSheet target={supportTarget} codeURL={codeURLFor(supportTarget)} me={wallet} referrer={sessionRef()} onClose={() => { setSupportTarget(null); }} onTip={actions.tip} onSupport={(u) => { actions.support(u, support.supporters === 0); }} />
       )}
       {actions.wallet.asking && <WalletSheet wallet={actions.wallet} />}
       {actions.gnokey && <GnokeySheet label={actions.gnokey.label} call={actions.gnokey.call} onClose={actions.closeGnokey} />}
@@ -250,6 +256,8 @@ interface RenderArgs {
   readonly player: Player;
   readonly actions: Actions;
   readonly go: (v: View) => void;
+  /** setView changes the screen in place: the address bar follows (replaced, not a new history entry). */
+  readonly setView: (v: View) => void;
   readonly saved: ReturnType<typeof useSaved>;
   readonly activity: readonly Activity[];
   readonly support: SupportInfo;
@@ -266,11 +274,11 @@ function renderView(a: RenderArgs) {
     case "listen":
       return <Listen cat={cat} player={player} go={go} activity={a.activity} support={a.support} now={a.now} openSupport={a.openSupport} openPick={a.openPick} />;
     case "stations":
-      return <Stations cat={cat} player={player} go={go} live={view.live} back={a.from ? { label: viewName(cat, a.from), to: a.from } : undefined} />;
+      return <Stations cat={cat} player={player} go={go} live={view.live} back={a.from ? { label: viewName(cat, a.from), to: a.from } : undefined} onLive={(live) => { a.setView({ k: "stations", live }); }} />;
     case "library":
       return <Library cat={cat} player={player} go={go} genre={view.genre} actions={actions} saved={a.saved} />;
     case "concerts":
-      return <Concerts cat={cat} go={go} player={player} actions={actions} />;
+      return CONCERTS ? <Concerts cat={cat} go={go} player={player} actions={actions} /> : <NotFound go={go} text="Nothing lives at this address." />;
     case "community":
       return <Community cat={cat} go={go} support={a.support} activity={a.activity} now={a.now} onSupport={() => { a.openSupport({ kind: "platform" }); }} openPick={a.openPick} />;
     case "me":
@@ -290,7 +298,7 @@ function renderView(a: RenderArgs) {
     case "collection":
       return <CollectionView cat={cat} player={player} go={go} actions={actions} saved={a.saved} list={view.list} />;
     case "door":
-      return <DoorView cat={cat} go={go} ticket={view.ticket} holder={view.holder} actions={actions} />;
+      return CONCERTS ? <DoorView cat={cat} go={go} ticket={view.ticket} holder={view.holder} actions={actions} /> : <NotFound go={go} text="Nothing lives at this address." />;
     case "contribute":
       return <Contribute cat={cat} go={go} path={view.path} actions={actions} isAdmin={a.isAdmin} openPick={a.openPick} />;
     case "about":

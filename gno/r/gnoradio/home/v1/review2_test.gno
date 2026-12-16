@@ -65,6 +65,17 @@ func TestProofHostAndPendingClaims(cur realm, t *testing.T) {
 	urequire.True(t, strings.Contains(mp, "## Pending verifications"), mp)
 	urequire.True(t, strings.Contains(mp, "Rv Claimed"), mp)
 	urequire.True(t, strings.Contains(mp, "claim\\.example"), mp)
+
+	// Claims voided by an older robot key, sorted before it, do not hide it.
+	g := text.Atoi(gen)
+	for i := 1; i <= 120; i++ {
+		data.Set(cross(cur), "catalog/claims", store.Pad(0)+text.Itoa(i), store.Rec(claimer.String(), "https://old.example/p", "1", text.Itoa(g+1)))
+	}
+	cs, total := catalog.PendingClaims(0, 100)
+	urequire.True(t, total > 100 && len(cs) == 0)
+	mp = Render("moderation")
+	urequire.True(t, strings.Contains(mp, "Rv Claimed"), mp)
+	uassert.False(t, strings.Contains(mp, "old\\.example"), mp)
 }
 
 func TestProofHostOf(t *testing.T) {

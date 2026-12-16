@@ -35,6 +35,8 @@ func TestRestoreNoteKeepsEarlierStrike(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("strike_artist")))
 	catalog.RegisterArtist(cross(cur), "Strike Artist", "")
+	publish(cur, "On air", 3, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 3, "3:00") // and this one next: a pick of it is refused too
 	tracks := []int{publish(cur, "Strike A", 3, "3:00"), publish(cur, "Strike B", 3, "3:00")}
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -47,6 +49,7 @@ func TestRestoreNoteKeepsEarlierStrike(cur realm, t *testing.T) {
 	earlier := text.Itoa64(now() - muteFor - 100)
 	edit(cur, func(t *tx) { t.set(cStrikes, alice.String(), earlier) })
 	testing.SkipHeights(720)
+	untilPickable(3, tracks[1])
 	start = hideNote(cur, tracks[1])
 	last, _ := data.Get(cStrikes, alice.String())
 	uassert.NotEqual(t, earlier, last)
@@ -166,6 +169,8 @@ func TestRestoreNoteNotHidden(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("visible_artist")))
 	catalog.RegisterArtist(cross(cur), "Visible Artist", "")
+	publish(cur, "On air", 3, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 3, "3:00") // and this one next: a pick of it is refused too
 	track := publish(cur, "Visible A", 3, "3:00")
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)

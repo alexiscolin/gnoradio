@@ -7,8 +7,10 @@ import (
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/urequire/v0"
 
+	"gno.land/p/gnoradio/store/v0"
 	"gno.land/p/gnoradio/text/v0"
 	"gno.land/r/gnoradio/catalog/v1"
+	"gno.land/r/gnoradio/data"
 	"gno.land/r/gnoradio/radio/v1"
 )
 
@@ -36,7 +38,12 @@ func TestPointerPages(cur realm, t *testing.T) {
 		// claimed: the owner names the artist and the track
 		owner := testutils.TestAddress("owner" + c.label)
 		catalog.AssignArtist(cross(cur), aid, owner)
+		// the claim's 72 h wait, backdated (catalog's tests wait for real)
+		rec, _ := data.Get("catalog/claims", store.Pad(aid))
+		testing.SetRealm(testing.NewCodeRealm("gno.land/r/gnoradio/catalog/v1"))
+		data.Set(cross(cur), "catalog/claims", store.Pad(aid), store.Rec(owner.String(), "", "0", store.Field(rec, 3)))
 		testing.SetRealm(testing.NewUserRealm(owner))
+		catalog.FinalizeClaim(cross(cur), aid)
 		catalog.RegisterArtist(cross(cur), "Pointer Owner "+c.owner, "A bio.")
 		radio.EditTrack(cross(cur), tid, "Named Song", 1, "3:41", "", c.audio, "", "", "")
 		out = Render(tp)

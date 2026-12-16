@@ -126,8 +126,7 @@ func TestWithdrawWhilePaused(cur realm, t *testing.T) {
 func TestWithdrawAfterRenounce(cur realm, t *testing.T) {
 	reset()
 	fund(cur, "catalog/1", alice, 500)
-	testing.SetRealm(testing.NewUserRealm(dev))
-	Renounce(cross(cur))
+	renounce(cur)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	VaultWithdraw(cross(cur), "catalog/1")
 	uassert.Equal(t, int64(500), balance(alice))

@@ -1,5 +1,6 @@
 // Concerts page helpers: city chips, filters, month groups, seats left.
-import type { ConcertEvent } from "./types";
+import { gnot } from "./format";
+import type { ConcertEvent, OwnedTicket } from "./types";
 
 export interface ConcertFilter {
   readonly q: string;
@@ -61,6 +62,40 @@ export function almostFull(e: ConcertEvent): string {
 export const CHECK_IN = "To check in a ticket, scan the holder's QR code at the door with your phone: the door page opens and walks you through it.";
 
 /** REFUND_SHORT: the same, in one line on a ticket card. */
-export const REFUND_SHORT = "No automatic refund: the artist runs the concert.";
+export const REFUND_SHORT = "The price goes straight to the artist: if the concert is cancelled, only the artist can refund you.";
 /** REFUND: who sells the ticket, and who refunds it. */
 export const REFUND = "The artist sells the ticket and runs the concert; if it is cancelled, ask the artist for a refund (tickets are not refunded automatically).";
+
+/** DOOR_CLOSE: the door closes 12 hours after the start (tickets.checkInClose); the ticket is then over. */
+const DOOR_CLOSE = 12 * 3600;
+
+export type TicketStatus = "Checked in" | "Cancelled" | "Over" | "Valid";
+
+/** ticketStatus is a held ticket's state, the same wherever it is shown: checked in, cancelled, over (door closed), or valid. */
+export function ticketStatus(tk: Pick<OwnedTicket, "attended">, e: Pick<ConcertEvent, "cancelled" | "start"> | null | undefined, now: number): TicketStatus {
+  if (tk.attended) return "Checked in";
+  if (e?.cancelled) return "Cancelled";
+  if (e && now > e.start + DOOR_CLOSE) return "Over";
+  return "Valid";
+}
+
+/**
+ * Storage deposit a ticket locks (GNOT), measured on a v1.8.1 devnet (2026-12-15): 0.50-0.54 for a
+ * wallet's first ticket, 0.21-0.25 for the next ones and for a free ticket.
+ */
+const TICKET_DEPOSIT = 0.25;
+const FIRST_TICKET_DEPOSIT = 0.5;
+export const TICKET_LOCK = `about ${String(TICKET_DEPOSIT)} GNOT locked as storage deposit (${String(FIRST_TICKET_DEPOSIT)} for your first ticket)`;
+
+/** canBuyMore: the wallet still may take a ticket of e (the realm allows 1 free or 4 paid per wallet). */
+export const canBuyMore = (e: Pick<ConcertEvent, "id" | "price">, mine: readonly Pick<OwnedTicket, "event">[]): boolean =>
+  mine.filter((tk) => tk.event === e.id).length < (e.price > 0 ? 4 : 1);
+
+/**
+ * ticketQuote is everything a ticket costs, said before the button: price, service fee, network fee
+ * (networkFee, ugnot: BuyTicket's gas at the chain's floor price, what the gnokey command pays) and deposit.
+ */
+export function ticketQuote(price: number, fee: number, networkFee: number): string {
+  const paid = price > 0 ? `${gnot(price)} to the artist${fee > 0 ? ` + ${gnot(fee)} service fee` : ""} + about` : "Free: about";
+  return `${paid} ${gnot(networkFee)} network fee, and ${TICKET_LOCK}.`;
+}

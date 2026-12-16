@@ -86,7 +86,7 @@ func TestPickRefusedNearRecordLimit(cur realm, t *testing.T) {
 	edit(cur, func(t *tx) { fillRecord(t.station(5), ts, 600, 250) })
 	urequire.True(t, len(sta(5).slots()) < maxKept)
 	testing.SetRealm(testing.NewUserRealm(fan(1)))
-	uassert.AbortsContains(t, cur, "this station is full for now", func() { Queue(cross(cur), 5, ids[0]) })
+	uassert.AbortsContains(t, cur, "this station is full for now", func() { Queue(cross(cur), 5, ids[1]) }) // ids[0] plays right after the picks
 }
 
 // M2: aired listener slots count against a cap until they fold, so very
@@ -111,6 +111,8 @@ func TestReportNeedsReputation(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("report_artist")))
 	catalog.RegisterArtist(cross(cur), "Reporting Artist", "")
+	publish(cur, "On air", 3, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 3, "3:00") // and this one next: a pick of it is refused too
 	track := publish(cur, "Reporting A", 3, "3:00")
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -147,6 +149,8 @@ func TestSelfPickEarnsNothing(cur realm, t *testing.T) {
 	own, collab := testutils.TestAddress("self_artist"), testutils.TestAddress("self_collab")
 	testing.SetRealm(testing.NewUserRealm(own))
 	catalog.RegisterArtist(cross(cur), "Self Artist", "")
+	publish(cur, "On air", 5, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 5, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Self A", 5, "3:00")
 	b := PublishTrack(cross(cur), "Self B", 5, "3:00", "CC-BY", "none", "", "ipfs://"+cid, "", "", "", collab.String()+":30", "yes")
 	testing.SetRealm(testing.NewUserRealm(carol))

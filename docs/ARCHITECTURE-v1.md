@@ -3,9 +3,8 @@
 Status: P1 to P6 done. v1 (`p/role`, the `p/store` and `p/blocks` codecs, the
 `data` realm and its vault, `catalog/v1`, `radio/v1`, `tickets/nft`, `tickets/v1`,
 `home/v1`) is the only stack: the v0 realms are removed, the app, the certificate robot, the deploy
-script and the devnet run on v1, and the release protocol was rehearsed (P6). Target: gno.land v1.5.0 (onyx and
-mainnet). Prototype and measurements: `split-proto/` in the session scratchpad
-(section 6). Decisions on the open questions: section 10.
+script and the devnet run on v1, and the release protocol was rehearsed (P6). Target: gno.land v1.8.1 (mainnet; onyx runs
+v1.9.0-rc.2). Prototype measurements: section 6. Decisions on the open questions: section 10.
 
 ## 0. The idea in one paragraph
 
@@ -16,8 +15,10 @@ writer of its role's collections ("catalog/…", "radio/…"). A new version of 
 rules is a set of new realms. The data owner proposes it. Each new realm says
 `Ready`. 12 hours later the whole set becomes the writers at once. No data is
 copied, so no deposit is paid again. Coins held for promo budgets sit in a vault
-inside `data`. Funders can always withdraw them, even while the rules are paused
-or replaced. Every owner or admin role is passed in two steps (offer, accept)
+inside `data`. Funders can withdraw them while the rules are paused, after a
+writer is retired and after the owner renounced; a malicious release, once in
+force, could hold and pay them out, so the guardian must watch at least every 12 h
+(the release delay) and funders withdraw during it. Every owner or admin role is passed in two steps (offer, accept)
 and can be renounced. A separate guardian can pause and cancel a release, nothing
 more. The guardian hands its role on, and the owner can replace it, but only six
 days (2x the release delay) after announcing it, which the guardian cannot cancel.
@@ -98,23 +99,53 @@ owner and guardian.
    restarts the same writer at once, since no new code runs. Unlike gnogolf, a pause
    does not drop the pending release: cancelling it is a separate decision.
 6. `Renounce(cur)`. Owner. Writers can never change again and nothing can be
-   paused. It is refused while any role is paused, because that role could then
-   never write again. It drops any release not yet in force.
-7. Owner transfer: `Offer` / `Accept` / `Renounce`, through `p/role`.
+   paused. It is an owner change like any other: the owner first offers the role
+   to `data`'s own package address (`Offer(cur, <data address>)`, which nobody can
+   `Accept`), and `Renounce` completes only from `ownerAt` on, so a stolen owner key
+   cannot renounce at once and the guardian can veto it (`Veto(cur, "owner",
+   <data address>)`); the guardian cannot endorse it. It is refused while any role is
+   paused, because that role could then never write again. It drops any release not
+   yet in force (`TestRenounceIsAnOwnerChange`).
+7. Owner transfer, public for `HANDOVER` (72 h, the catalog's claim delay; the
+   guardian's watch is set by the 12 h release delay, the shortest warning): `Offer(cur, to)` (owner) records
+   `to` and `ownerAt = now + HANDOVER` (`OwnerChanging`); `Offer` to the owner or
+   `""` withdraws it (`OwnerChangeCancelled`), a new `Offer` restarts the clock.
+   `Accept(cur)` only by `to`, only from `ownerAt` on (`RoleChanged`); it clears the
+   offer and its endorsement, and leaves the release and the guardian replacement
+   the old owner announced (the new owner withdraws either in one call; dropping a
+   `SLOW` replacement would restart its month, `TestAcceptKeepsOtherPendingChanges`).
+   The guardian can veto it, naming the address it saw (`Veto(cur, "owner", to)`):
+   a veto that would land on another offer, swapped in just before, is refused
+   (`TestVetoNamesItsTarget`). The guardian can also endorse it (`Endorse(cur, to)`,
+   `OwnerChangeEndorsed`): from then on `Offer` is refused until `to` accepts or the
+   guardian vetoes it, so a stolen copy of the owner key cannot reset a legitimate
+   rotation by re-offering (`TestEndorseLocksTheOffer`). An endorsement does not
+   shorten `HANDOVER`, and it ends with a guardian the owner replaced, so a guardian
+   gone bad that endorses an offer nobody accepts blocks owner changes for at most
+   `SLOW + HANDOVER` too (`TestBadEndorsementEndsWithTheGuardian`). The owner no
+   longer goes through `p/role`'s offer and accept (`TestOwnerHandover`).
 8. Guardian: `GuardianOffer` / `GuardianAccept` / `GuardianRenounce`, a second
    `p/role`. The current guardian offers its role; the new one accepts. The
    owner's one call on it is `GuardianReplace(cur, to)`: `to` becomes guardian
-   `2 × DELAY` (24 h) later, and the guardian cannot cancel it (`""` withdraws
-   it, a new call restarts the clock). Without it a stolen guardian key could
-   cancel every release and pause after every resume for good
-   (`TestThiefGuardianIsReplaced`). The trade-off: a stolen owner key can also
-   replace the guardian, but only after a public day, and its own release
-   then needs 12 h more, so funders have 36 hours to withdraw. Once the owner
+   `HANDOVER` (72 h) later, in public (`GuardianReplacing`), and the guardian can
+   veto it (`Veto(cur, "guardian", to)`), except the first replacement announced
+   after such a veto: that one waits `SLOW` (30 days) and cannot be vetoed; the
+   exception ends once a replacement takes over (`""` withdraws a replacement,
+   a new call restarts the clock). Without it a stolen guardian key could cancel
+   every release and pause after every resume for good
+   (`TestThiefGuardianIsReplaced`); with the veto, a stolen owner key needs 30
+   days of public notice before it holds the guardian role, during which the
+   guardian cancels each release it proposes and funders withdraw
+   (`TestGuardianVeto`), and a hostile guardian blocks handovers for at most
+   `SLOW + HANDOVER` (about 33 days). A lost (renounced) guardian is replaced
+   after 72 h, nobody being there to veto (`TestLostGuardian`). Once the owner
    renounced, the guardian can no longer pause, since nobody could resume.
 
 Reads: `Writer(role)`, `Writers()` (JSON: writer, paused, proposed and ready per
-role, plus `at`, owner, guardian, their pending offers, and `nextGuardian` /
-`guardianAt` for a `GuardianReplace` on its way), `Owner()`,
+role, plus `at`, owner, guardian, their pending offers, `pendingOwner` / `ownerAt`
+/ `ownerEndorsed` for an owner change on its way (`pendingOwner` is `data`'s own
+address for a renounce), and `nextGuardian` / `guardianAt` /
+`guardianVetoable` for a `GuardianReplace` on its way), `Owner()`,
 `Guardian()`, and `IsGnoRadio(addr)` (any current, proposed or past writer,
 `data` itself, or `tickets/nft`).
 
@@ -258,7 +289,8 @@ whatever the catalog size.
 | `buyers` Map | `tickets/buyers` P(event)/addr → count |
 | `attended` avl | `tickets/attended` addr → count |
 | `nEvents, nTickets, serviceFee`, admin mirror | `tickets/meta`, `tickets/config` |
-| (new) door presentations | `tickets/present` P(ticket) → Rec(holder, time, door code) of its last `Present`, deleted at check-in |
+| (new) door presentations | `tickets/present` P(ticket) → Rec(holder, time, door code) of its last `Present`, deleted at check-in (the holder's deposit goes to the door's wallet and pays for its own check-in writes) |
+| (new) door staff | `tickets/staff` P(event)/addr → "" (at most 10 per concert) |
 | `ticketTok, ticketLed, tokSeq` | the ledger moves to the permanent `tickets/nft` realm (section 10) |
 | `artistVerified/artistVisible` seams | removed |
 
@@ -315,10 +347,11 @@ Guards:
   transaction, so every track is on air from its first block, paid by its publisher. A paused
   radio role therefore pauses publishing and track edits too (a paused catalog already did).
 
-What still protects funders against a malicious release: the 72-hour public delay
+What still protects funders against a malicious release: the 12-hour public delay (72 on onyx)
 (events `WriterProposed` and `ReleaseReady`) during which `VaultWithdraw` works, and
 the fact that a pause never blocks withdrawal. A writer can only reach the coins
-through holds, and only after its delay. A pause stops the vault's clock
+through holds, and only after its delay: once a malicious release is in force, the
+vault has no other defence, so the guardian watches at least every 12 h. A pause stops the vault's clock
 (`data.VaultDay`): no hold lapses while any role is paused, so a sponsored refund
 keeps the rest of its 7-day window after the resume. The clock then lags real time
 by the pause, and later holds last that much longer.
@@ -333,12 +366,12 @@ treats a method whose first parameter is a `realm` as crossing, and refuses that
 
 | Realm | Role | Can | Cannot |
 |---|---|---|---|
-| `data` | owner (multisig recommended) | propose, cancel, pause, resume, offer, renounce, replace the guardian 24 h after announcing it (`GuardianReplace`) | write data, touch the vault, offer, accept or renounce the guardian role |
-| `data` | guardian (deployer at init, then a separate cold key or multisig) | pause (while an owner exists), cancel a pending release, offer or renounce its own role | resume, propose, anything of the owner's, cancel a `GuardianReplace`, write data, touch the vault |
-| catalog | admin (moderator) | hide/restore content, resolve reports, curated imports, assign/verify/cancel/reset claims, allowed hosts, `SetBot`, treasury, monthly goal, release names | budgets, tips |
+| `data` | owner (multisig recommended) | propose, cancel, pause, resume, renounce, hand the owner role over 72 h after offering it, replace the guardian 72 h after announcing it (`GuardianReplace`; 30 days, unvetoable, after a veto) | write data, touch the vault, offer, accept or renounce the guardian role, cancel a guardian's veto |
+| `data` | guardian (deployer at init, then a separate cold key or multisig) | pause (while an owner exists), cancel a pending release, cancel a pending catalog claim (`CancelClaim`, e.g. an assignment or a verification by a stolen admin key), offer or renounce its own role, veto a pending owner change or guardian replacement (`Veto`), cancel a pending treasury, ticket fee or app link (`catalog.CancelTreasury`, `tickets.CancelServiceFee`, `home.CancelAppURL`); while it is missing or is the owner, `catalog.FundPromo` is refused | resume, propose, anything else of the owner's, veto the replacement announced after its veto, write data, touch the vault |
+| catalog | admin (moderator) | hide/restore content, resolve reports, curated imports, assign/verify/cancel/reset claims (an assignment or a verification waits 72 h in public), allowed hosts, `SetBot`, `SweepClaims`, treasury (takes over 72 h later, cancellable: `CancelTreasury`), monthly goal, release names | budgets, tips, redirect an artist's tips or GnoRadio's support at once |
 | radio | admin | curator queue, drop/restore slot, unqueue, unmute, restore note, `SetModBot` | |
-| tickets | admin | hide concerts, service fee | ticket money |
-| home | (catalog admin) | app link, contact line | |
+| tickets | admin | hide concerts, service fee (takes over 72 h later, cancellable: `CancelServiceFee`; above 0 only with a treasury in force) | ticket money, a fee change at once |
+| home | (catalog admin) | app link (takes over 72 h later, cancellable: `CancelAppURL`), contact line | |
 | robots | off-chain Ed25519 keys | sign certificates only | anything on chain |
 
 - **Two-step everywhere.** `Offer(to)` (offering it to the owner cancels the offer),
@@ -362,7 +395,7 @@ treats a method whose first parameter is a `realm` as crossing, and refuses that
 
 ## 6. Cross-realm costs: measured
 
-Prototype: `scratchpad/split-proto/`:
+Prototype (not kept in the repo):
 
 - `r/proto/data`: release protocol, collections, `p/role` owner. Tests pass on the
   onyx v1.5.0 toolchain.
@@ -370,7 +403,7 @@ Prototype: `scratchpad/split-proto/`:
 - `r/measure/*_filetest.gno`: one operation per filetest, with `Gas:` and `Storage:`
   goldens.
 
-The baseline is today's catalog under the same harness (`scratchpad/baseline/`).
+The baseline is today's catalog under the same harness.
 Both are seeded with 5,000 tracks, 20 artists and 300 likers in the realm's `init`,
 so the measured operation loads its state from the store as a real transaction does.
 
@@ -524,7 +557,7 @@ count and loop are the genre stations' added up. Main minus noop, 5k / 20k track
 PublishTrack 10.31M → 8.90M / 10.81M → 9.25M, Refresh 9.06M → 8.74M / 9.52M → 9.19M, Queue
 on Main 7.64M → 6.45M / 7.32M → 6.48M, `ScheduleJSON(Main, 3600)` 18.3M → 18.3M,
 `ScheduleJSON(Main, 7200)` plus `NowPlaying(Main)` after 6 idle hours 66.6M → 65.1M; a Sync
-with nothing to ingest stays at 3.81M. ImportTrack runs the same ingest as PublishTrack, New left out; ImportTracks loads the realms once for up to 25 imports. The goldens count about 9.5M (5k) to 9.7M (20k) of execution and about 360 bytes per track (`z_gas_import1_*`, `z_gas_import25_*`); a simulated transaction on the 5k devnet uses more, about 33M per call plus 28.1M per track (735M for 25), which is what `tools/deploy/import.py` sizes its gas on.
+with nothing to ingest stays at 3.81M. Main covers all twenty genres on a 24-hour energy curve (`dayFlow`) and joins the hour's station when the song it has on air at the hour ends (`relayUntil`, `handAt` keeps that time for the rest of the read), so schedule entries never overlap: `ScheduleJSON(Main, 3600)` 20.45M → 20.07M, `ScheduleJSON(Main, 7200)` plus `NowPlaying(Main)` 70.8M → 71.8M (5k and 20k alike). ImportTrack runs the same ingest as PublishTrack, New left out; ImportTracks loads the realms once for up to 25 imports. The goldens count about 9.5M (5k) to 9.7M (20k) of execution and about 360 bytes per track (`z_gas_import1_*`, `z_gas_import25_*`); a simulated transaction on the 5k devnet uses more, about 33M per call plus 28.1M per track (735M for 25), which is what `tools/deploy/import.py` sizes its gas on.
 
 ### Pointers to Audius and Jamendo: gas and quotas
 
@@ -538,8 +571,8 @@ devnet fixtures (main minus noop, a batch of 25, `z_gas_import25_*` vs `z_gas_re
 | Gas, 5k / 20k tracks | 9.80M / 10.0M | 6.65M / 6.86M |
 | Storage (data realm, artist record included) | 414 B (0.041 GNOT) | 305 B (0.031 GNOT) |
 
-`tools/deploy/import.py` sizes its gas on a simulated full batch (60.8M for one line, 735M for
-25), so pointers always fit.
+`tools/deploy/import.py` simulates each batch and asks the gas it used + 10% + 2M (on v1.8.1:
+about 235M for 25 pointers, 526M for 25 curated tracks).
 
 The app reads titles, names and covers through `/api/meta?bucket=N` (`app/netlify/functions/meta.mts`),
 only for the tracks a screen shows: one request per bucket of 100 on-chain track ids (ids
@@ -627,10 +660,10 @@ are gone; `List` survives only as the codec's test oracle
 | A swap without the delay | `DELAY` is a constant. The clock starts when every proposed realm said `Ready`. Any `Propose` resets it. Only proposed realms call `Ready`, once. A proposed path is a plain realm path, never `data`, `tickets/nft` or the current writer | `TestReleaseTakesOverAfterDelay`, `TestProposeChecksPath` (P2, pass): an early write is refused, the switch happens after `SkipHeights` |
 | **A private package re-uploaded after the delay** (`private = true` packages can be re-uploaded) | cannot be checked at runtime. Release checklist: the proposed `gnomod.toml` has no `private` or `replace`. Rehearsed on a v1.5.0 gnodev (P6): a second `addpkg` of a `private = true` realm **is accepted and replaces its code**; a normal realm is refused (`PkgExistError`). So the checklist is the only guard: the guardian checks every proposed realm during the 12 h | P6 release rehearsal |
 | Owner key stolen: a malicious release | 12h public window, `VaultWithdraw` stays open, the owner should be a multisig, and the guardian (a separate key) pauses and cancels the release | `TestWithdrawWhilePaused` (a release proposed and ready, every role paused, the funder withdraws), `TestGuardian` (P2) |
-| Owner key stolen: the thief removes or replaces the guardian first | the owner cannot offer, accept or renounce the guardian role. Its `GuardianReplace` takes 24 h (2 × DELAY), in public (`Writers()` "nextGuardian", the home banner reads `Writers()`); the guardian keeps pausing and cancelling meanwhile, and a malicious release still needs its own 12 h after that. **Accepted**: 36 hours of notice, not a permanent block, because the owner needs a way back from a lost or stolen guardian key (next row) | `TestGuardian` (owner-only `GuardianOffer`, `GuardianRenounce`, `GuardianAccept` fail), `TestThiefGuardianIsReplaced` |
-| Guardian key stolen (review M3) | it can only pause and cancel: writes stop (reads and `VaultWithdraw` go on), no coin moves, no writer changes. The thief can move the role to its own key, but the owner's `GuardianReplace` hands it to a fresh key after 24 h, and the guardian can neither cancel that nor touch the owner. Until then the owner resumes after each pause | `TestThiefGuardianIsReplaced` (the thief takes the role, vetoes, cannot cancel the replacement, loses the role at 2 × DELAY), `TestGuardian` (P2) |
+| Owner key stolen: the thief hands the owner role to itself, or removes or replaces the guardian first | an owner change waits 72 h in public (`OwnerChanging`, `Writers()` "pendingOwner"/"ownerAt", the home banner) and the guardian vetoes it; `GuardianReplace` waits 72 h too (`GuardianReplacing`, "nextGuardian"/"guardianAt", the banner) and the guardian vetoes it; the next one waits 30 days, unvetoable, and the guardian keeps pausing and cancelling every release meanwhile, while funders withdraw. A renounce is an owner change too (an offer to `data`'s own address, 72 h, vetoable). The thief cannot reset the legitimate owner's rotation by re-offering: the guardian endorses it (`Endorse`), and `Offer` is refused until the new key accepts. Every veto names its target, so one swapped in just before it is refused. **Accepted**: 30 days of notice, not a permanent block, because the owner needs a way back from a lost or stolen guardian key (next row); and the thief can still race an offer in before the guardian's endorsement lands, which the guardian then refuses to endorse and vetoes | `TestOwnerHandover`, `TestGuardianVeto`, `TestRenounceIsAnOwnerChange`, `TestEndorseLocksTheOffer`, `TestVetoNamesItsTarget`, `TestGuardian` (owner-only `GuardianOffer`, `GuardianRenounce`, `GuardianAccept` fail) |
+| Guardian key stolen (review M3) | it can only pause and cancel: writes stop (reads and `VaultWithdraw` go on), no coin moves, no writer changes. The thief can move the role to its own key and veto the owner's `GuardianReplace` once; the owner announces it again and that one waits 30 days and cannot be vetoed, so the thief blocks handovers for about 33 days at most and never touches a coin. Until then the owner resumes after each pause | `TestThiefGuardianIsReplaced`, `TestGuardianVeto`, `TestGuardian` (P2) |
 | Pause misused | owner, or guardian for a pause only. Never blocks reads or `VaultWithdraw` | `TestPauseResumeRenounce`, `TestGuardian`, `TestWithdrawWhilePaused`, `TestWithdrawAfterRenounce` (P2) |
-| Renounce bricks GnoRadio | refused while any role is paused. Drops a pending release | `TestPauseResumeRenounce` |
+| Renounce bricks GnoRadio | refused while any role is paused; only 72 h after an offer to `data`'s own address, which the guardian can veto. Drops a pending release | `TestPauseResumeRenounce`, `TestRenounceIsAnOwnerChange` |
 | Stale or forged realm value used for authority (Class 2) | `p/role` checks `rlm.IsCurrent()` and `home`. Every entrypoint uses the runtime-current `cur.Previous()`. No `caller address` parameter carries authority (`VaultCredit`'s `funder` is data the writer records, not authority) | `TestRoleRefusesStaleRealm`, `TestRoleFromForeignRealm` (P1, pass) |
 | A leaked `/p/` pointer used as a mutator (D2 borrow) | `*Role` and `*bptree.BPTree` sit in unexported vars and are never returned. `Role` methods refuse foreign realms even if the pointer leaks. `data` returns only strings and ints | grep lint in CI: no exported var, no exported func returning a pointer (P1–P5). Foreign-realm test (P1) |
 | Readonly taint across the boundary | rules read only strings (immutable). `Page` returns one string. `Batch` copies the strings and never keeps the caller's slice | `TestBatchDoesNotAliasSlice` (P2): mutating the slice after `Batch` changes nothing |
@@ -660,7 +693,7 @@ Added in P5, from the P3–P4 audits:
 | Threat | Mitigation | Test |
 |---|---|---|
 | A sponsored reservation paid from another funding: the vault pools an artist's holds per day, and a budget that goes back to an earlier funder within the 7-day claim window kept that funder's name | each budget has a funding generation (`catalog/budgets`), bumped when another wallet funds it (the previous one is refunded with its holds). `PromoReserve` returns it, radio stores it with the pick, and `PromoClaim`, `PromoClaimable` and `PromoRelease` act only in that generation | catalog `TestPromoBackToSameFunder`, radio `TestSponsoredBackToSameFunder` (both fail without it) |
-| TipOnAir self-dealing: a listener tips and steers the promo share back to themselves | the promo share is opt-in (0% until the artist sets 0–20%). A tipper never pays it to the same wallet, in any spelling: not as picker, not as referrer, and nothing at all when they picked the track on air themselves. **Residual, accepted**: a second wallet (as referrer, or picking first) can still collect up to the artist's chosen share; the tipper's fan rank counts only the artist side; wallets cannot be tied together on chain, which is why the share is the artist's opt-in | catalog `TestRadioTipNoShare`, radio `TestTipOnAirOwnPick` |
+| TipOnAir self-dealing: a listener tips and steers the promo share back to themselves | the promo share is opt-in (0% until the artist sets 0–20%). A tipper never pays it to the same wallet, in any spelling: not as picker, not as referrer, and nothing at all when they picked the track on air themselves; nor does the artist or a collaborator of the track. **Residual, accepted**: a second wallet (as referrer, or picking first) can still collect up to the artist's chosen share; the tipper's fan rank counts only the artist side; wallets cannot be tied together on chain, which is why the share is the artist's opt-in | catalog `TestRadioTipNoShare`, `TestRadioTipCollabNoShare`, radio `TestTipOnAirOwnPick` |
 | Cancelled or hidden concerts push past concerts off the site (home scanned 300 ids) | home pages past concerts from `tickets/upcoming` (`tickets.PastEvents`): cancelled and hidden concerts are not in it. `RefreshArtistPast` (anyone, 50 a call) takes a hidden profile's past concerts out of it too, as `RefreshArtist` does for future ones | home `TestPastConcertsSurviveCancelSpam`, tickets `TestPastEventsAndRefresh` |
 | A later release writes values home/v1 renders raw | home re-checks what it puts in links and code spans: `sanitize.URL`, `sanitize.InlineCode`, plain license ids, valid addresses only, the app URL re-validated on read | home `TestTrackActionsAndTipOnAir` |
 | A paused catalog blocks radio moderation of sponsored slots (`PromoRelease` writes catalog data) | while the catalog is paused, the radio drops slots without calling it: each hold lapses back to its budget by itself | radio `TestDropSponsoredWhileCatalogPaused` |
@@ -694,11 +727,12 @@ deploying `data` and the v1 realms under a namespace only its owner can publish 
    "tickets (NFTs)".
 2. **Owner plus guardian.** The owner (the user's own address at first, a
    multisig recommended) proposes and cancels releases, pauses and resumes,
-   passes the role on in two steps and can renounce. The guardian, the deployer at
-   init, can only pause (while an owner exists) and cancel a pending release. Rule
-   for changing the guardian: **the current guardian offers, the new guardian
-   accepts; the owner can only replace it 24 h after announcing it, and the
-   guardian cannot cancel that** (review M3). A stolen owner key alone therefore
+   passes the role on in two steps, public for 72 h, and can renounce. The guardian,
+   the deployer at init, can only pause (while an owner exists), cancel a pending
+   release, veto a change of hands and endorse an owner change. Rule for changing the guardian: **the current
+   guardian offers, the new guardian accepts; the owner can only replace it 72 h
+   after announcing it, the guardian can veto that once, and the next replacement
+   waits 30 days and cannot be vetoed** (review M3, `TestGuardianVeto`). A stolen owner key alone therefore
    cannot remove the guardian quickly, and a stolen guardian key cannot veto
    forever (section 8).
    Right after deploy, owner and guardian are the same address: hand the guardian

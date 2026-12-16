@@ -129,30 +129,44 @@ export function Listen({ cat, player, go, activity, support, now, openSupport, o
   );
 }
 
-/** Stations lists every station; opened from a page (the player's station chip), choosing one goes back there. */
-export function Stations({ cat, player, go, live, back }: ViewProps & { readonly live?: number | undefined; readonly back?: Required<Crumb> | undefined }) {
-  // A shared #/station/N link tunes in once on arrival.
+/** Stations lists every station with tracks (one still empty, like New this week between imports, stays out of sight);
+ * opened from a page (the player's station chip), choosing one goes back there. */
+export function Stations({ cat, player, go, live, back, onLive }: ViewProps & {
+  readonly live?: number | undefined;
+  readonly back?: Required<Crumb> | undefined;
+  /** onLive moves a /live/N page to the station chosen (its address follows, a reload or a share keeps it). */
+  readonly onLive?: ((station: number) => void) | undefined;
+}) {
+  // A shared /live/N link tunes in once on arrival; not to a station with nothing to play.
   const { goLive } = player;
-  // Tune in once per /live/N, not again each time the catalog (and so goLive) is renewed.
+  const linked = live === undefined ? undefined : cat.stations.find((s) => s.id === live);
+  const playable = linked !== undefined && linked.tracks > 0;
+  // Tune in once per /live/N, not again each time the catalog (and so goLive) is renewed, nor for a station chosen here.
   const tuned = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (live === undefined || tuned.current === live) return;
+    if (live === undefined || tuned.current === live || !playable) return;
     tuned.current = live;
     goLive(live);
-  }, [live, goLive]);
+  }, [live, goLive, playable]);
+  const shown = cat.stations.filter((s) => s.tracks > 0);
   return (
     <section>
       {back && <Crumbs trail={[back, { label: "Stations" }]} go={go} />}
-      <Head a="Choose" b="Station" note="Each station plays the same second for everyone." right={<Count label="All" value={cat.stations.length} />} />
+      <Head a="Choose" b="a station" note="Each station plays the same second for everyone." right={<Count label="All" value={shown.length} />} />
       {cat.tracks.length === 0 && <Empty text={NOTHING_ON_AIR}><MakeMusic go={go} /></Empty>}
+      {live !== undefined && !playable && cat.tracks.length > 0 && <Empty text={linked ? `${linked.name} has no tracks yet: it fills up as new music is published. Choose another station meanwhile.` : "No station lives at this address. Choose one below."} />}
       {/* The big station list, each with its one-line identity. */}
       <div className="biglist stations">
-        {cat.stations.map((s) => {
+        {shown.map((s) => {
           const on = player.mode === "live" && player.station === s.id;
           return (
-            <button key={s.id} className={s.tracks === 0 ? "empty" : on ? "on" : ""} disabled={s.tracks === 0} onClick={() => { player.goLive(s.id); if (back) go(back.to); }}>
+            <button key={s.id} className={on ? "on" : ""} onClick={() => {
+              player.goLive(s.id);
+              if (back) go(back.to);
+              else if (live !== undefined && onLive) { tuned.current = s.id; onLive(s.id); }
+            }}>
               {s.name}
-              <sup>{s.tracks === 0 ? "(empty)" : `(${String(s.tracks)})`}</sup>
+              <sup>({String(s.tracks)})</sup>
               {on && (<><i className="dot" aria-hidden="true" /><span className="sr"> playing now</span></>)}
               <small className="station-line">{stationLine(s.name, s.genre)}</small>
             </button>

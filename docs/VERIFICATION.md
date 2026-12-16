@@ -3,7 +3,9 @@
 Tips and paid concert tickets only reach artists who proved who they are.
 Usually a robot checks a page the artist controls and the chain does the
 rest. The moderator can also verify a profile by giving it to the wallet that
-proved it (`AssignArtist`): curated imports are verified only that way.
+proved it (`AssignArtist`): curated imports are verified only that way. A
+profile that already has an owner the moderator verifies with `Verify`. Both
+wait 72 hours in public, like a robot's claim.
 
 ## How it works for an artist
 
@@ -37,14 +39,22 @@ proved it (`AssignArtist`): curated imports are verified only that way.
   of that page, not a legal identity. A profile the moderator verified has no
   proof host; the app says "✓ verified by the GnoRadio moderator" instead.
 - **72 hours in public.** `Claim` only records a pending claim. Anyone
-  can see it (gnoweb, events) and the admin can `CancelClaim` it. Renaming the
+  can see it (gnoweb, events) and the admin or the data realm's guardian can
+  `CancelClaim` it. Renaming the
   profile during the wait cancels it.
 - **The robot holds no power.** Its key only signs certificates
   (`ClaimMessage`: chain, GnoRadio deployment (its data realm), profile, wallet, proof page, expiry under 2 hours);
   a certificate works for the wallet it names only. It cannot move funds or
   change settings. The admin can revoke it with `SetBot("")` (or replace it):
-  every claim still pending under the old key is void at once. The admin can
-  also undo a wrong claim on an imported profile with `ResetOwner`.
+  every claim still pending under the old key is void at once (and deleted,
+  100 a call: with more pending, `SweepClaims(100)` deletes the rest and
+  keeps the live ones; setting the key it already has is refused, as it
+  would void the live claims too). The admin can also undo a wrong claim on
+  an imported profile with `ResetOwner`. Giving any profile to a wallet
+  (`AssignArtist`, a fresh import included) or verifying an owned one
+  (`Verify`) is a pending claim like any other: 72 hours in public, cancellable by the guardian and voided by a
+  robot key change, so a stolen admin key cannot redirect an artist's tips
+  at once.
 - **GnoRadio never holds money.** There is no escrow: a tip to an unverified
   artist is refused before any coin moves, and a tip to a verified one reaches
   the artist in the same transaction.
@@ -60,14 +70,16 @@ and `ResetOwner` limit the damage; no money is at risk before verification.
 | `ClaimMessage(artistID, wallet, proofURL, expires)` | read | what the robot signs |
 | `Claim(artistID, proofURL, expires, sig)` | the artist | records a pending claim with the robot's certificate |
 | `FinalizeClaim(artistID)` | anyone | applies it after 72 h |
-| `CancelClaim(artistID)` | admin | drops a pending claim |
+| `CancelClaim(artistID)` | admin or the data realm's guardian | drops a pending claim |
 | `ResetOwner(artistID)` | admin | unclaims an imported profile |
-| `AssignArtist(artistID, owner)` (`artists.gno`) | admin | gives an unclaimed profile to its artist and verifies it |
-| `SetBot(publicKeyHex)` | admin | sets the robot's Ed25519 key (`""` disables it) |
+| `AssignArtist(artistID, owner)` (`artists.gno`) | admin | gives an unclaimed profile to its artist and verifies it, always as a pending claim `FinalizeClaim` applies after 72 h (voided by `SetBot`) |
+| `Verify(artistID, true)` (`moderation.gno`) | admin | verifies an owned profile as a pending claim to its owner, which `FinalizeClaim` applies after 72 h (voided by `SetBot`); `Verify(artistID, false)` removes the verification at once |
+| `SetBot(publicKeyHex)` | admin | sets the robot's Ed25519 key (`""` disables it; the current key is refused); deletes up to 100 claims the old key voided |
+| `SweepClaims(n)` | admin | deletes up to n (1-100) claims voided by a key change, keeps the live ones; returns how many |
 | `ClaimJSON(artistID)` | read | state for the app |
 | `ArtistVerified(artistID)` | read | used by `tip` and `tickets.BuyTicket` |
 | `ProofHost(artistID)` | read | the host of a verified artist's proof, shown next to the ✓ (`""` when the moderator verified it) |
-| `PendingClaims(offset, limit)` | read | claims in their 72 h wait (home's moderation page) |
+| `PendingClaims(offset, limit)` | read | claims in their 72 h wait, a page of stored claims at a time (home's moderation page reads every page) |
 
 ## Running the robot
 

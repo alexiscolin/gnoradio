@@ -75,30 +75,21 @@ func liveAll(cur realm, on int) {
 	})
 }
 
-// The hour's genre: one step below the daypart target, the target, one step
-// above, clamped to the energy line; else the nearest live genre (calmer
-// first), or none.
+// The hour's genre follows the day's energy curve through every genre; else
+// the nearest live genre on the energy line (calmer first), or none.
 func TestHourGenre(cur realm, t *testing.T) {
 	reset(cur)
 	liveAll(cur, 1)
+	seen := map[int]bool{}
 	for h := int64(0); h < 24; h++ {
-		i := dayparts[h/3] + int(h%3) - 1
-		if i < 0 {
-			i = 0
-		}
-		if i > len(mainFlow)-1 {
-			i = len(mainFlow) - 1
-		}
-		uassert.Equal(t, mainFlow[i], hourGenre(rd(), h*3600+1800), "hour "+text.Itoa64(h))
-		uassert.Equal(t, mainFlow[i], hourGenre(rd(), 86400*400+h*3600)) // any day
+		g := hourGenre(rd(), h*3600+1800)
+		uassert.Equal(t, energy[dayFlow[h]], g, "hour "+text.Itoa64(h))
+		uassert.Equal(t, g, hourGenre(rd(), 86400*400+h*3600)) // any day
+		seen[g] = true
 	}
-	// Main stays on mainstream genres all day (House, never Techno, for the club hours).
-	for h := int64(0); h < 24; h++ {
-		g := HourGenre(h * 3600)
-		uassert.True(t, g != 3 && g != 4 && g != 6 && g != 7 && g != 12 && g != 16, "hour "+text.Itoa64(h)) // no Ambient, Techno, D&B, Dubstep, Metal, Cinematic
-	}
-	uassert.Equal(t, 8, HourGenre(3*3600))  // 03:00 clamps to Lo-fi Beats
-	uassert.Equal(t, 5, HourGenre(23*3600)) // 23:00 clamps to House
+	uassert.Equal(t, NumGenres, len(seen))   // every genre airs on Main each day
+	uassert.Equal(t, 3, HourGenre(2*3600))   // 02:00 Ambient, the calmest
+	uassert.Equal(t, 12, HourGenre(21*3600)) // 21:00 Metal & Punk, the peak
 	edit(cur, func(t *tx) {
 		t.setFlowAt(fLive+14, 1, 0) // Jazz & Blues
 		t.setFlowAt(fLive+8, 1, 0)  // Lo-fi Beats
@@ -109,6 +100,28 @@ func TestHourGenre(cur realm, t *testing.T) {
 	edit(cur, func(t *tx) { t.setFlowAt(fLive+12, 1, 1) }) // only Metal & Punk: Main still plays
 	for h := int64(0); h < 24; h++ {
 		uassert.Equal(t, 12, hourGenre(rd(), h*3600))
+	}
+}
+
+// S2: whatever genres are live, each of them airs on Main at least once a
+// day (every genre has an hour of its own on the curve).
+func TestMainAirsEveryLiveGenre(cur realm, t *testing.T) {
+	reset(cur)
+	for _, live := range [][]int{{3, 16}, {2, 4, 6, 7, 12}, {1, 5, 9, 13, 17, 19}, {8, 10, 11, 14, 15, 18, 20}} {
+		liveAll(cur, 0)
+		edit(cur, func(t *tx) {
+			for _, g := range live {
+				t.setFlowAt(fLive+g, 1, 1)
+			}
+		})
+		seen := map[int]bool{}
+		for h := int64(0); h < 24; h++ {
+			seen[hourGenre(rd(), h*3600)] = true
+		}
+		for _, g := range live {
+			uassert.True(t, seen[g], "genre "+text.Itoa(g))
+		}
+		uassert.Equal(t, len(live), len(seen))
 	}
 }
 
@@ -127,9 +140,10 @@ func TestMainRelayNoStall(cur realm, t *testing.T) {
 	urequire.True(t, len(ids) == 4)
 }
 
-// simulcasts reports whether Main plays what the hour's genre station plays.
+// simulcasts reports whether Main plays what the station it relays plays.
 func simulcasts(t *testing.T, msg string) {
-	g := hourGenre(rd(), now())
+	g := sta(MainStation).relay(now()).id
+	urequire.True(t, g != MainStation, msg)
 	id, off, _ := NowPlaying(MainStation)
 	gid, goff, _ := NowPlaying(g)
 	uassert.Equal(t, gid, id, msg)
@@ -146,30 +160,100 @@ func TestMainSimulcast(cur realm, t *testing.T) {
 	}
 }
 
-// ScheduleJSON(Main) is gapless and follows the hours: each entry is of its
-// hour's genre and none crosses the hour; the next hour's genre station is
-// joined where it is, mid-track.
+// S1: ScheduleJSON(Main) across an hour that changes genre is contiguous:
+// every entry after the first starts where the previous one ends, at the
+// start of its song (offset 0, never joined midway). Main stays on the
+// previous hour's station until the song the new one has on air at the hour
+// ends, then joins it; what plays at the hour is what the schedule said.
 func TestMainRelaySchedule(cur realm, t *testing.T) {
 	relaySetup(cur, "Sched", "7:00", 4, 3, 14, 8, 17, 11, 5, 6)
-	skipTo(now() - now()%3600 + 3600 + 600) // 10 minutes into an hour
-	es := scheduleOf(MainStation, 7200)
-	urequire.True(t, len(es) > 10)
+	h := now() - now()%3600 + 3600
+	for hourGenre(rd(), h-1) == hourGenre(rd(), h) {
+		h += 3600
+	}
+	skipTo(h - 1800)
+	es := scheduleOf(MainStation, 3600)
+	urequire.True(t, len(es) > 5)
 	uassert.True(t, es[0].start <= now())
-	crossed := 0
+	prev, next := hourGenre(rd(), h-1), hourGenre(rd(), h)
+	switched := 0
 	for i, e := range es {
-		uassert.Equal(t, hourGenre(rd(), e.end-1), genreOf(e.track), "entry "+text.Itoa(i))
-		uassert.Equal(t, (e.start+e.offset)/3600, (e.end-1)/3600, "entry "+text.Itoa(i))
+		uassert.Equal(t, sta(MainStation).relay(e.start+e.offset).id, genreOf(e.track), "entry "+text.Itoa(i))
 		if i == 0 {
 			continue
 		}
-		uassert.Equal(t, es[i-1].end, e.start+e.offset, "gapless at "+text.Itoa(i))
-		if e.offset == 0 && (e.start)%3600 != 0 {
-			continue
+		uassert.Equal(t, int64(0), e.offset, "joined midway at "+text.Itoa(i))
+		uassert.Equal(t, es[i-1].end, e.start, "contiguous at "+text.Itoa(i))
+		if genreOf(es[i-1].track) == prev && genreOf(e.track) == next {
+			switched++
+			uassert.True(t, e.start >= h && e.start < h+maxTrack, "handover at "+text.Itoa(i))
+			_, off, _, _ := sta(next).genreAt(e.start)
+			uassert.Equal(t, int64(0), off) // the hour's station starts a song there
 		}
-		crossed++
 	}
-	uassert.True(t, crossed >= 2) // two hour boundaries in two hours
-	uassert.True(t, es[len(es)-1].end >= now()+7200)
+	uassert.Equal(t, 1, switched)
+	skipTo(h)
+	id, off, _ := NowPlaying(MainStation)
+	for _, e := range es {
+		if e.start <= now() && now() < e.end {
+			uassert.Equal(t, e.track, id)
+			uassert.Equal(t, now()-e.start, off)
+		}
+	}
+	simulcasts(t, "at the hour")
+}
+
+// The rotation track a genre station plays now cannot be picked there: it
+// would play twice.
+func TestGenrePickNotOnAir(cur realm, t *testing.T) {
+	ids := relaySetup(cur, "Twice", "3:00", 4, 5)
+	testing.SetRealm(testing.NewUserRealm(dave))
+	Sync(cross(cur), 50)
+	onAir, _, queued := NowPlaying(5)
+	urequire.False(t, queued)
+	uassert.AbortsContains(t, cur, "already programmed", func() { Queue(cross(cur), 5, onAir) })
+	pick := ids[0]
+	if pick == onAir {
+		pick = ids[1]
+	}
+	if next, _, _, _ := sta(5).between(sta(5).place(now(), 180, 0)); pick == next {
+		pick = ids[2] // the track after it is refused too (TestPickNotNextInRotation)
+	}
+	Queue(cross(cur), 5, pick)
+	uassert.Equal(t, pick, slotBy(5, dave).Track)
+}
+
+// Nor can the rotation track that plays right after the pick: the rotation
+// resumes with it once the pick ends, so it would play twice in a row (C10).
+// Main resumes the simulcast where the genre station is then.
+func TestPickNotNextInRotation(cur realm, t *testing.T) {
+	ids := relaySetup(cur, "Next", "3:00", 4, 5)
+	testing.SetRealm(testing.NewUserRealm(dave))
+	Sync(cross(cur), 50)
+	onAir, off, _ := NowPlaying(5)
+	next, _, _, _ := sta(5).between(now() + 180 - off)
+	urequire.True(t, next != onAir && next != 0)
+	uassert.AbortsContains(t, cur, "already programmed", func() { Queue(cross(cur), 5, next) })
+	pick := 0
+	for _, id := range ids {
+		if id != onAir && id != next {
+			pick = id
+		}
+	}
+	Queue(cross(cur), 5, pick)
+	s := slotBy(5, dave)
+	after, _, _, _ := sta(5).between(s.Start + s.Dur)
+	uassert.True(t, after != pick)
+
+	skipTo(now() - now()%3600 + 3600 + 60) // Main relays genre 5
+	on, _, _ := NowPlaying(MainStation)
+	testing.SetRealm(testing.NewUserRealm(carol))
+	main := sta(MainStation)
+	start := main.place(now(), 180, 0)
+	resume, _, _, _ := main.between(start + 180)
+	if resume != 0 && resume != on {
+		uassert.AbortsContains(t, cur, "already programmed", func() { Queue(cross(cur), MainStation, resume) })
+	}
 }
 
 // A pick on Main airs at once over the simulcast, which then picks up the
@@ -283,14 +367,15 @@ func TestFlowRecordPadded(cur realm, t *testing.T) {
 }
 
 // Review R20: a dedicated pick Main simulcasts that began before the hour
-// (the previous hour's genre was another) can still be reported from Main.
+// on the previous hour's station plays on past the hour (Main joins the new
+// station at its next song) and can still be reported from Main.
 func TestMainReportAcrossHour(cur realm, t *testing.T) {
 	ids := relaySetup(cur, "Rep", "3:00", 2, 3, 14, 8, 17)
 	h := now() - now()%3600 + 3600
 	for hourGenre(rd(), h-1) == hourGenre(rd(), h) {
 		h += 3600
 	}
-	g := hourGenre(rd(), h)
+	g := hourGenre(rd(), h-1)
 	track := 0
 	for _, id := range ids {
 		if genreOf(id) == g {
@@ -304,8 +389,40 @@ func TestMainReportAcrossHour(cur realm, t *testing.T) {
 		st.setSlots(append(st.slots(), Slot{Track: track, Start: start, Dur: 600, By: alice, Note: "for Main listeners"}))
 	})
 	skipTo(h + 10)
+	urequire.Equal(t, g, sta(MainStation).relay(now()).id) // the new station is mid-song: Main stays
+	id, _, queued := NowPlaying(MainStation)
+	uassert.Equal(t, track, id)
+	uassert.True(t, queued)
 	picked(cur, "mainrep")
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("mainrep")))
 	ReportNote(cross(cur), MainStation, start)
 	uassert.AbortsContains(t, cur, "already reported", func() { ReportNote(cross(cur), MainStation, start) })
+}
+
+// An artist's own hide through the radio closes the rotation over the track
+// at once: no silence in its slot, loop after loop, until a Refresh (C11).
+// Showing it again puts it back the same way.
+func TestHideOwnTrackKeepsRotationGapless(cur realm, t *testing.T) {
+	ids := relaySetup(cur, "Gapless", "3:00", 3, 6)
+	owner := testutils.TestAddress("Gapless6_0") // ids[0]'s artist
+	testing.SetRealm(testing.NewUserRealm(dave))
+	uassert.AbortsContains(t, cur, "create your artist profile first", func() { HideOwnTrack(cross(cur), ids[0], true) })
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("Gapless6_1"))) // another artist
+	uassert.AbortsContains(t, cur, "not your track", func() { HideOwnTrack(cross(cur), ids[0], true) })
+	testing.SetRealm(testing.NewUserRealm(owner))
+	HideOwnTrack(cross(cur), ids[0], true)
+	for i := 0; i < 10; i++ { // a minute apart over more than the old 9-minute loop
+		id, _, _ := NowPlaying(6)
+		uassert.True(t, id != 0 && id != ids[0], "silence or the hidden track at step "+text.Itoa(i))
+		testing.SkipHeights(12)
+	}
+	HideOwnTrack(cross(cur), ids[0], false)
+	seen := false
+	for i := 0; i < 10; i++ {
+		id, _, _ := NowPlaying(6)
+		uassert.True(t, id != 0)
+		seen = seen || id == ids[0]
+		testing.SkipHeights(12)
+	}
+	uassert.True(t, seen)
 }
