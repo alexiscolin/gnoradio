@@ -167,8 +167,8 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 
 1. Toolchain: `~/.cache/gno-toolchains/mainnet-v1.8.1/` (`gno`, `gnokey`; or `GNO=… GNOKEY=…`),
    and your key in gnokey. Onyx runs v1.9.0-rc.2: `deploy.sh` refuses onyx without
-   `GNO=<rc.2's gno>` (or `GNO_TOOLCHAIN=<its folder>`), which lints with it. Your
-   address holds about 930 GNOT on onyx: enough.
+   `GNO=<rc.2's gno>` (or `GNO_TOOLCHAIN=<its folder>`), which lints with it. Check your
+   address's balance with `gnokey query bank/balances/<addr>`; the release needs about 93 GNOT.
 2. `GNO=<rc.2's gno> tools/deploy/deploy.sh --dry-run onyx <key> nym-alexiscolin000`, then without `--dry-run`.
    onyx's approver is automatic: each package is live seconds after its submission; one still
    parked after 3 minutes failed its checks (the script says so). Onyx has this done already:

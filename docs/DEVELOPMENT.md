@@ -110,7 +110,7 @@ Build-time variables (read by Vite, public in the bundle):
 
 | Variable | Meaning | Production |
 |---|---|---|
-| `VITE_NETWORK` | chain preset: `dev`, `onyx` or `mainnet` (`src/lib/network.ts`); also read by the functions | `onyx` or `mainnet`, per site (onyx when unset) |
+| `VITE_NETWORK` | chain preset: `dev`, `onyx` or `mainnet` (`src/lib/network.ts`); also read by the functions | `onyx` or `mainnet`, per site (required: a production build fails without it) |
 | `VITE_RPC` | RPC used for reads | the network's public RPC (`/rpc`, proxied by Vite, on the devnet) |
 | `VITE_CHAIN_ID` | chain the wallet must be on | from `VITE_NETWORK` |
 | `VITE_WALLET_RPC` | RPC given to Adena (also read by the functions) | from `VITE_NETWORK` |

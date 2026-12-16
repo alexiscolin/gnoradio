@@ -2,8 +2,8 @@
   command = "VITE_SITE_URL=$URL npm run build"
   publish = "dist"
 
-# The chain comes from the site's VITE_NETWORK (onyx or mainnet; onyx when
-# unset), set in the Netlify UI with scope All (docs/DEPLOY.md), not here:
+# The chain comes from the site's VITE_NETWORK (onyx or mainnet; a production
+# build fails when unset), set in the Netlify UI with scope All (docs/DEPLOY.md), not here:
 # netlify.toml values would override the UI and pin every site to one chain.
 # The page reads the chain's public RPC directly (src/lib/network.ts).
 

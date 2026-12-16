@@ -712,6 +712,17 @@ describe("usePlayer silence fixes (round 3)", () => {
     expect(loadSchedule.mock.calls.length).toBe(reads);
   });
 
+  it("P3 a stall in an album or playlist buffers on: no skip to the next track", async () => {
+    const { result, a } = await listening();
+    act(() => { result.current.playList([1, 2], 0); });
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    Object.defineProperty(a, "readyState", { value: HTMLMediaElement.HAVE_METADATA, configurable: true });
+    act(() => { a.dispatchEvent(new Event("playing")); a.dispatchEvent(new Event("waiting")); });
+    await act(() => vi.advanceTimersByTimeAsync(8100)); // no sound, no data for a whole STALL_MS
+    expect(result.current.current).toBe(1);
+    expect(a.src).toContain("/1.mp3");
+  });
+
   it("P5 offline at a track change: the failed read is retried, and coming back online resyncs at once", async () => {
     next = () => { const s = schedule(); return { ...s, entries: s.entries.map((e) => (e.track === 2 ? { ...e, end: T0 + 1000 } : e)) }; };
     const { result, a } = await listening();

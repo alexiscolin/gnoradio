@@ -4,14 +4,15 @@ import { TRACK_MUSIC, jamendoMeta, slots, sounding, streamOf, listen } from "./p
 const urlOf = (audio: string) => (audio.startsWith("jamendo:") ? streamOf(audio) : audio.startsWith("audius:") ? `/tracks/${audio.slice(7)}/stream` : audio);
 
 // P4: the file on air answers 404. The radio says so, stays on (its button stops it), and the next entry plays.
-test("a dead file on air: the note shows, the radio stays on, the next entry plays", async ({ page, mobile }) => {
+// A live-chain smoke test: it needs a station changing track soon, and reports itself skipped (with why) when none does.
+test("live-chain smoke: a dead file on air: the note shows, the radio stays on, the next entry plays", async ({ page, mobile }) => {
   test.setTimeout(150_000);
   let slot;
   for (let i = 0; i < 6 && !slot; i++) {
     slot = (await slots()).find((s) => s.left > 20 && s.left < 75 && !s.audio.startsWith("ipfs") && !s.next.audio.startsWith("ipfs"));
     if (!slot) await page.waitForTimeout(10_000);
   }
-  test.skip(!slot, "no station changes track within 20-75 s right now");
+  test.skip(!slot, "SKIPPED, not passed: no station changes track within 20-75 s right now (live chain)");
   if (!slot) return;
   const dead = urlOf(slot.audio);
   await page.addInitScript(TRACK_MUSIC);
