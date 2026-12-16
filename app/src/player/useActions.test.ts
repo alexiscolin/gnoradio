@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Call } from "../lib/gno";
 import type { ConcertEvent, Track } from "../lib/types";
 import { Landed } from "../lib/gno";
+import { gnokeyCommand } from "../lib/gnokey";
 import { DEPOSIT, MAX_DEPOSIT, UNCONFIRMED, useActions } from "./useActions";
 
 // What reaches the signer: the realm, function, positional args and coins of each action.
@@ -19,8 +20,9 @@ vi.mock("../lib/gno", async (orig) => ({
     expr.startsWith("FeesJSON") ? { serviceFee: 500_000 } : expr.startsWith("TicketsOfJSON") ? (chain.held.length > 1 ? chain.held.shift() : chain.held[0])?.() ?? [] : []),
 }));
 vi.mock("../lib/session", () => ({ inSession: () => false, usableSession: () => Promise.resolve(false), sessionCall: vi.fn() }));
+const wallet = vi.hoisted(() => ({ signer: "adena" }));
 vi.mock("../wallet/useWallet", () => ({
-  useWallet: () => ({ state: { status: "idle" }, ensure: () => Promise.resolve(ME), signer: "adena", ask: vi.fn() }),
+  useWallet: () => ({ state: { status: "idle" }, ensure: () => Promise.resolve(ME), signer: wallet.signer, ask: vi.fn() }),
 }));
 
 const t = { id: 8, artist: 3 } as unknown as Track;
@@ -166,5 +168,14 @@ describe("D14 storage deposits: quoted from measurement, capped with max_deposit
     for (const [k, first] of [["Like", "First like"], ["Follow", "First follow"], ["Support GnoRadio", "First support"]] as const) {
       expect(MAX_DEPOSIT[k]).toBeGreaterThan(DEPOSIT[first] ?? 1);
     }
+  });
+  it("caps the gnokey command the app builds too", async () => {
+    wallet.signer = "gnokey";
+    try {
+      const { result } = renderHook(() => useActions(() => undefined));
+      await act(async () => { result.current.like(t); await new Promise((r) => setTimeout(r, 0)); });
+      const c = result.current.gnokey?.call;
+      expect(c && gnokeyCommand(c, "test", "http://x", "k")).toContain("-max-deposit 170000ugnot");
+    } finally { wallet.signer = "adena"; }
   });
 });

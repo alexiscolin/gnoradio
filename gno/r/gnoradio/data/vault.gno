@@ -17,12 +17,13 @@ import (
 // has a funder, a balance and holds: amounts reserved until a UTC day, which
 // lapse by themselves after it. A role's writer credits, holds, releases,
 // pays from holds and refunds; the funder alone withdraws what is not held,
-// while a role is paused, after its writer was retired and after the owner
-// renounced. That is no guarantee against a malicious release: once in force
-// (DELAY after it is ready), its writer can hold and pay out every balance;
-// the defence is the DELAY's public warning, during which the guardian
-// cancels or pauses it and funders withdraw. Holds lapse on the vault's
-// clock (VaultDay), which a pause stops.
+// at any time: VaultWithdraw checks no pause and no writer, so it works while
+// a role is paused, after its writer was retired and after the owner
+// renounced. That is no guarantee for held amounts against a malicious
+// release: once in force (DELAY after it is ready), its writer can hold and
+// pay out every balance; the defence is the DELAY's public warning, during
+// which the guardian cancels or pauses it and funders withdraw. Holds lapse
+// on the vault's clock (VaultDay), which a pause stops.
 //
 // Invariant: the realm's ugnot >= VaultTotal. A credit is checked against
 // the coins already received; every payout lowers the total first.

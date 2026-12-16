@@ -20,10 +20,8 @@ test("a Jamendo track on air sounds with /api/meta 3 s slow, from one request pe
     new MutationObserver(() => { w.__noSource ||= document.body.textContent.includes("This track has no playable source."); })
       .observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  const t0 = Date.now();
   await listen(p);
   expect(await sounding(page, streamOf(slot.audio), 10_000), "sound within 10 s").toBe(true);
-  console.log(`first sound ${String(Date.now() - t0)} ms after Listen (meta 3 s slow)`);
   expect(await page.evaluate(() => (window as unknown as { __noSource: boolean }).__noSource), "never \"no playable source\"").toBe(false);
   for (const [bucket, n] of asked) expect(n, `requests for ${bucket}`).toBe(1); // cached: never one per play
 });

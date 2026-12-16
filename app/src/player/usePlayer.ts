@@ -756,9 +756,10 @@ export function usePlayer(cat: Catalog | null, onMissing?: (trackId: number) => 
     const onErr = () => { fail(false); };
     // Stalled means the clock did not move for the whole wait: WebKit says waiting or stalled while it still
     // plays from its buffer, and a reload then would cut a healthy stream.
+    // Radio only: an album or playlist buffers through a stall instead of skipping the track.
     const arm = () => {
       disarm();
-      if (audio.paused) return;
+      if (audio.paused || latest.current.mode !== "live") return;
       const t = audio.currentTime;
       // More than a jitter (WebKit's currentTime differs at every read, stalled too): the clock really moved.
       stall = window.setTimeout(() => { if (Math.abs(audio.currentTime - t) > 0.5) arm(); else fail(true); }, audio.readyState >= HTMLMediaElement.HAVE_METADATA ? STALL_MS : FIRST_BYTE_MS);

@@ -170,10 +170,12 @@ export function useActions(onDone: (c?: Call) => void) {
         ask(); // no wallet here: say what is needed, never a terminal command unasked
         return;
       }
+      // Like, Follow and Support carry their deposit cap however they are signed.
+      const capped = (c: Call): Call => { const cap = MAX_DEPOSIT[label]; return cap === undefined ? c : { ...c, maxDeposit: Math.round(cap * 1e6) }; };
       if (signer === "gnokey") {
         // A dedication is certified for the signing key: the gnokey key's address when given.
         try {
-          setGnokey({ label, call: await make(isAddress(gnokeyAddress()) ? gnokeyAddress() : me) });
+          setGnokey({ label, call: capped(await make(isAddress(gnokeyAddress()) ? gnokeyAddress() : me)) });
           track("action", { label, stage: "sent", via: "gnokey" });
         } catch (e) { setToast(errorMessage(e, CHAIN_ID)); }
         return;
@@ -196,9 +198,7 @@ export function useActions(onDone: (c?: Call) => void) {
       let sent = false;
       try {
         address = await ensure();
-        c = await make(address);
-        const cap = MAX_DEPOSIT[label];
-        if (cap !== undefined) c = { ...c, maxDeposit: Math.round(cap * 1e6) };
+        c = capped(await make(address));
         if (mark) before = await mark(address);
         // A no-send call to catalog or radio goes through the session when one is on (never for a GnoRadio role): no prompt.
         const quick = inSession(c) && await usableSession(address);

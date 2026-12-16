@@ -111,7 +111,7 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
   return (
     <>
     {/* Screen readers hear each new track once, politely, only while it plays; outside the sheet, which a phone hides. */}
-    <p className="sr now-live" aria-live="polite">{p.playing && t ? `Now playing: ${t.title} by ${t.artistName}` : ""}</p>
+    <p className="sr now-live" aria-live="polite">{p.playing && t ? `Now playing: ${t.title}${t.artistName ? ` by ${t.artistName}` : ""}` : ""}</p>
     <section className={`now${open ? " open" : ""}${mine ? " mine" : ""}`} aria-label="Now playing" {...(open ? { role: "dialog", "aria-modal": true } : {})}>
       <button ref={closeRef} className="sheet-close" onClick={onClose} aria-label="Close player"><Icon name="chevron-down" size={26} /></button>
       <div className="now-top">
@@ -274,13 +274,13 @@ export function NowPlaying({ cat, player: p, actions, saved, open, onClose, go, 
               <ChainLink href={gnowebOf({ k: "stations", live: p.station })} what={`the ${stationName} schedule`}>Schedule</ChainLink>
             </span>
           </span>
-          {upNext.map((e) => (
+          {upNext.map((e) => { const u = cat.byId.get(e.track); return (
             <div key={`${String(e.track)}-${String(e.start)}`} className={`row tiny${e.queued ? " picked" : ""}`}>
               <span className="mono muted">{new Date(e.start * 1000).toLocaleTimeString("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}</span>
-              <span>{cat.byId.get(e.track)?.title ?? e.title}{cat.byId.get(e.track)?.artistName && <span className="muted"> · {cat.byId.get(e.track)?.artistName}</span>}</span>
+              <span>{u?.title ?? e.title}{u?.artistName && <span className="muted"> · {u.artistName}</span>}</span>
               {e.queued && <span className="tag blue"><Shape g="quarter" size={8} fill="currentColor" /> {e.by ? <>picked by <Who address={e.by} shown={who} go={go} /></> : "curator pick"}</span>}
             </div>
-          ))}
+          ); })}
           {upNext.length > 0 && !upNext.some((e) => e.queued) && (
             <button className="pick-cta" onClick={() => { openPick(p.station); }}>
               <Icon name="on-air" size={18} />

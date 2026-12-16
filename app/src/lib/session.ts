@@ -14,8 +14,8 @@
 // GnoRadio role (admin of a realm, treasury, release owner or guardian), whose
 // calls change the whole station rather than one listener's account; such an
 // address signs everything in Adena. inSession keeping payments on Adena is this
-// app's choice too. The daily cap is sized for fees and deposits (measured: a pick
-// about 0.07 GNOT fee + up to 0.9 deposit, a like 0.05 + 0.3): about a dozen
+// app's choice too. The daily cap is sized for fees and deposits (a pick's or a
+// like's fee plus its deposit, DEPOSIT in player/useActions.ts): about a dozen
 // listener actions a day.
 
 import { CHAIN_ID, Landed, REALMS, RPC, type Call, type RealmPath, type SessionKey, type TxResult, qeval, sign } from "./gno";

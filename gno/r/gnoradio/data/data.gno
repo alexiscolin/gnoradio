@@ -32,8 +32,8 @@ import (
 
 // DELAY is how long a ready release waits before it takes over. It is a
 // constant so that it can never be shortened. A release hands every role's
-// writes and the vault's holds and payouts to new code, so it is the shortest
-// warning of all: the guardian must watch at least every DELAY (12 h) to
+// writes and the vault's holds and payouts to new code, yet it has the
+// shortest warning: the guardian must watch at least every DELAY (12 h) to
 // pause or cancel a bad one (the owner's choice, kept on mainnet).
 const DELAY = 12 * 3600
 
@@ -399,8 +399,8 @@ func GuardianRenounce(cur realm) {
 // GuardianReplace is the owner's way out of a lost or stolen guardian key,
 // which could otherwise cancel every release and pause after every resume
 // for good: to becomes the guardian HANDOVER later, and the guardian can
-// veto it (Veto). The first replacement announced after a veto waits SLOW
-// instead and cannot be vetoed, so a stolen owner key needs a month in
+// veto it (Veto). After a veto, every replacement waits SLOW until one takes
+// over, and cannot be vetoed, so a stolen owner key needs a month in
 // public to take the guardian, while a guardian gone bad blocks for at most
 // SLOW + HANDOVER. The owner withdraws a replacement with to = "" or
 // announces another one, which restarts the clock. Owner only.
@@ -523,7 +523,8 @@ func Guardian() address {
 // "proposed","ready"},…}}. at is the unix time a ready release takes over;
 // pendingOwner (the owner's Offer) may Accept from ownerAt, or is this
 // realm's own address for a renounce; ownerEndorsed: the guardian locked it
-// (Endorse), so the owner can no longer withdraw it; nextGuardian
+// (Endorse), so the owner can no longer withdraw it (the raw flag: a due
+// guardian replacement clears it at the next write); nextGuardian
 // (the owner's GuardianReplace) takes over at guardianAt, and the guardian
 // can veto it while guardianVetoable.
 func Writers() string {
