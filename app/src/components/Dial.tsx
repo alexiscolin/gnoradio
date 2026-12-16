@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type PointerEvent, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { clock } from "../lib/format";
 
 interface DialProps {
@@ -24,9 +24,11 @@ const STEADY_MS = 300; // a bit more than the ~250 ms between playback time repo
  *   the short way round (a new track goes on past the top, not back around the dial);
  * - a 0 while the next station or track loads keeps the last position (up to 2 s)
  *   instead of falling to the top and climbing again;
- * - place(v) shows a seek at once and ignores stale positions until the player reaches it.
+ * - place(v) shows a seek at once and ignores stale positions until the player reaches it;
+ * - nobody sees it (a background tab, the phone's closed sheet, scrolled away): it jumps, no frame is drawn.
  */
-function useGlide(frac: number): readonly [number, (v: number) => void] {
+const ALWAYS: RefObject<boolean> = { current: true };
+export function useGlide(frac: number, seen: RefObject<boolean> = ALWAYS): readonly [number, (v: number) => void] {
   const [shown, setShown] = useState(0);
   const from = useRef(0);
   const pin = useRef<{ v: number; until: number } | null>(null);
@@ -46,7 +48,7 @@ function useGlide(frac: number): readonly [number, (v: number) => void] {
     // Playback reports its time about 4 times a second: between two reports the ring
     // moves on at a steady pace (linear, a little longer than the gap) instead of ticking.
     const steady = frac > start && frac - start < 0.02;
-    if (reduce || (!steady && Math.abs(frac - start) < 0.02)) {
+    if (reduce || document.hidden || !seen.current || (!steady && Math.abs(frac - start) < 0.02)) {
       snap(frac);
       return;
     }
@@ -63,7 +65,7 @@ function useGlide(frac: number): readonly [number, (v: number) => void] {
     };
     id = requestAnimationFrame(step);
     return () => { cancelAnimationFrame(id); };
-  }, [frac]);
+  }, [frac, seen]);
   const place = useCallback((v: number) => {
     pin.current = { v, until: performance.now() + 1500 };
     from.current = v;
@@ -87,7 +89,17 @@ const GnoMark = () => (
  */
 export function Dial({ frac, seconds, caption, live, onSeek, buffering = false, tuning = false, chain }: DialProps) {
   const target = Math.min(1, Math.max(0, Number.isFinite(frac) ? frac : 0));
-  const [glided, place] = useGlide(target);
+  // On screen or not: off it, the ring jumps instead of animating every frame.
+  const box = useRef<HTMLDivElement>(null);
+  const seen = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => { seen.current = e?.isIntersecting ?? true; });
+    io.observe(el);
+    return () => { io.disconnect(); };
+  }, []);
+  const [glided, place] = useGlide(target, seen);
   // Library only: drag the ring (forwards or back); the time follows, the seek happens on release.
   const [drag, setDrag] = useState<number | null>(null);
   const f = drag ?? glided;
@@ -132,7 +144,7 @@ export function Dial({ frac, seconds, caption, live, onSeek, buffering = false, 
   };
 
   return (
-    <div className="dial">
+    <div className="dial" ref={box}>
       <svg
         viewBox="0 0 240 240"
         onPointerDown={down}

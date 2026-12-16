@@ -66,6 +66,8 @@ func TestNoteCertificateGuards(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("cert_artist")))
 	catalog.RegisterArtist(cross(cur), "Cert Artist", "")
+	publish(cur, "On air", 5, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 5, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Cert A", 5, "3:00")
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -95,6 +97,8 @@ func TestDedications(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("note_artist")))
 	catalog.RegisterArtist(cross(cur), "Note Artist", "")
+	publish(cur, "On air", 3, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 3, "3:00") // and this one next: a pick of it is refused too
 	tracks := []int{publish(cur, "Note A", 3, "3:00"), publish(cur, "Note B", 3, "3:00")}
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -125,6 +129,7 @@ func TestDedications(cur realm, t *testing.T) {
 	uassert.False(t, data.Has(cMuted, alice.String()))
 	uassert.Equal(t, int64(0), MutedUntil(alice))
 	testing.SkipHeights(720) // an hour: alice may pick here again
+	untilPickable(3, tracks[1])
 	dedicate(cur, alice, 3, tracks[1], "hello")
 	s = noteAt(3, tracks[1])
 	for _, who := range []string{"r1", "r2", "r3"} {
@@ -149,6 +154,8 @@ func TestStaleReports(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("stale_artist")))
 	catalog.RegisterArtist(cross(cur), "Stale Artist", "")
+	publish(cur, "On air", 4, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 4, "3:00") // and this one next: a pick of it is refused too
 	a, b := publish(cur, "Stale A", 4, "3:00"), publish(cur, "Stale B", 4, "3:00")
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -220,6 +227,8 @@ func TestSyncCatchesUp(cur realm, t *testing.T) {
 	w := testutils.TestAddress("gap_artist")
 	testing.SetRealm(testing.NewUserRealm(w))
 	catalog.RegisterArtist(cross(cur), "Gap Artist", "")
+	publish(cur, "On air", 6, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 6, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Gap A", 6, "3:00")
 	testing.SetRealm(testing.NewCodeRealm(self))
 	catalog.PublishFor(cross(cur), w, "Gap B", 6, "3:00", "CC-BY", "none", "", "ipfs://"+cid, "", "", "", "", "yes")
@@ -244,6 +253,8 @@ func TestReplayGap(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("loop_artist")))
 	catalog.RegisterArtist(cross(cur), "Loop Artist", "")
+	publish(cur, "On air", 7, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 7, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Loop A", 7, "3:00")
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 50)
@@ -251,6 +262,7 @@ func TestReplayGap(cur realm, t *testing.T) {
 	testing.SkipHeights(4 * 60 / 5 * 3) // 12 minutes: the pick has played
 	testing.SetRealm(testing.NewUserRealm(alice))
 	uassert.AbortsContains(t, cur, "less than 3 hours ago", func() { Queue(cross(cur), 7, a) })
+	untilPickable(NewStation, a)
 	Queue(cross(cur), NewStation, a) // another station is another audience
 }
 

@@ -161,3 +161,23 @@ describe("networkLabel", () => {
     expect(networkLabel("gnoland-1")).toBe("");
   });
 });
+
+describe("abciQuery before the wallet prompt", () => {
+  it("gives up on a hung node with a clear message, and the prompt still opens", async () => {
+    // A node that never answers unless the request is aborted; the timeout fires at once here.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(() => AbortSignal.abort(new DOMException("signal timed out", "TimeoutError")));
+    vi.stubGlobal("fetch", vi.fn((_u: string, init?: RequestInit) => new Promise((_r, fail) => {
+      const s = init?.signal;
+      if (s?.aborted) fail(s.reason as DOMException);
+      s?.addEventListener("abort", () => { fail(s.reason as DOMException); });
+    })));
+    const { abciQuery, call } = await import("./gno");
+    await expect(abciQuery("auth/gasprice")).rejects.toThrow(/did not answer within 8 s \(auth\/gasprice\)/);
+    const DoContract = vi.fn(() => Promise.resolve({ status: "success", data: { hash: "h", height: "1" } }));
+    window.adena = { DoContract } as unknown as NonNullable<Window["adena"]>;
+    await expect(call("g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5", { pkg: REALMS.catalog, func: "Like", args: ["1"] })).resolves.toMatchObject({ hash: "h" });
+    expect(DoContract).toHaveBeenCalledTimes(1);
+    delete window.adena;
+    vi.restoreAllMocks();
+  });
+});

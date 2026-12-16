@@ -5,6 +5,9 @@ import type { Actions } from "../player/useActions";
 import { DoorView } from "./Door";
 
 const HOLDER = "g1jg8mtutu9khhfwc4nxmuhcpftf0pajdhfvsqf5";
+const ARTIST = "g1y2tswmrtlany2ffmpyc0uyunk4gt4gv8gtf736";
+const STAFF = "g1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+const STRANGER = "g1zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
 const now = Math.floor(Date.now() / 1000);
 let presentedAt = 0;
 let start = now + 3600;
@@ -15,24 +18,26 @@ vi.mock("../lib/community", async (orig) => ({
   loadTicket: (id: number) => Promise.resolve({ id, event: 2, serial: 1, attended: false }),
   loadTicketsOf: () => Promise.resolve([]), // the holder's newest 50 only: the door must not depend on it
   doorCode: () => "4821",
+  loadDoorStaff: (event: number) => Promise.resolve(event === 2 ? [STAFF] : []),
   loadPresentedAt: (_t: number, code: string) => Promise.resolve(code === "4821" ? presentedAt : 0),
   // A concert missing from the upcoming list: read on its own (none on chain here, null).
   useEvents: (cat: Catalog, ids: readonly number[]) => new Map(ids.map((id) => [id, cat.events.find((e) => e.id === id) ?? null])),
 }));
 vi.mock("../lib/names", () => ({ useNames: () => () => "@alice" }));
 
-afterEach(() => { cleanup(); presentedAt = 0; start = now + 3600; });
+afterEach(() => { cleanup(); presentedAt = 0; start = now + 3600; actions = as(ARTIST); });
 
-const actions = { pending: "", checkIn: vi.fn() } as unknown as Actions;
+const as = (me: string) => ({ pending: "", checkIn: vi.fn(), wallet: { state: { status: "connected", address: me }, signer: "adena" } }) as unknown as Actions;
+let actions = as(ARTIST);
 const door = () => {
-  const cat = { events: [{ id: 2, title: "Release Party", venue: "La Station", start, cancelled: false }] } as unknown as Catalog;
+  const cat = { events: [{ id: 2, artist: 5, title: "Release Party", venue: "La Station", start, cancelled: false }], artists: new Map([[5, { owner: ARTIST }]]) } as unknown as Catalog;
   render(<DoorView cat={cat} go={() => undefined} ticket={7} holder={HOLDER} actions={actions} />);
 };
 
 describe("DoorView", () => {
   it("never says valid for a ticket whose concert is not in the list: reads it, and refuses when there is none", async () => {
     presentedAt = now - 60;
-    render(<DoorView cat={{ events: [] } as unknown as Catalog} go={() => undefined} ticket={7} holder={HOLDER} actions={actions} />);
+    render(<DoorView cat={{ events: [], artists: new Map() } as unknown as Catalog} go={() => undefined} ticket={7} holder={HOLDER} actions={actions} />);
     expect(await screen.findByText("Not valid: this concert can't be found.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check in" })).toBeNull();
   });
@@ -89,6 +94,20 @@ describe("DoorView", () => {
       expect(screen.queryByRole("button", { name: "Check in" })).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("D16 offers Check in to the concert's artist and its door staff only", async () => {
+    presentedAt = now - 180;
+    for (const [who, can] of [[ARTIST, true], [STAFF, true], [STRANGER, false]] as const) {
+      actions = as(who);
+      door();
+      expect(await screen.findByText("Valid ticket. Presented 3 min ago by @alice.")).toBeTruthy();
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.queryByRole("button", { name: "Check in" }) !== null).toBe(can);
+      expect(screen.queryByText(/open this page with one of their wallets/) !== null).toBe(!can);
+      expect(screen.getByText(/the door staff they named can check tickets in/)).toBeTruthy();
+      cleanup();
     }
   });
 });

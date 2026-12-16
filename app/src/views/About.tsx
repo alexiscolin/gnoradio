@@ -1,7 +1,7 @@
 import { Icon } from "../components/Icons";
 import { type Glyph, Shape } from "../components/Shapes";
 import { gnot, shortAddr } from "../lib/format";
-import { CHAIN_ID } from "../lib/gno";
+import { CHAIN_ID, CONCERTS, NETWORK, RELEASE_DELAY_HOURS } from "../lib/gno";
 import { CANNOT, PICK_WINDOW, REPORTS, TIP_LINE, moneyRows } from "../lib/features";
 import { useFees } from "../lib/fees";
 import { CONTACT, INDEPENDENT, NO_PERSONAL_DATA, NOTICE_DELAY, REPO } from "../lib/legal";
@@ -35,8 +35,7 @@ const VERIFY = [
   ["Who may hide what", "catalog", "moderation.gno"],
   ["Publishing to the stations", "radio", "publish.gno"],
   ["Picks and the queue", "radio", "queue.gno"],
-  ["Concert tickets", "tickets", "tickets.gno"],
-  ["The tickets as NFTs", "nft", "nft.gno"],
+  ...(CONCERTS ? [["Concert tickets", "tickets", "tickets.gno"], ["The tickets as NFTs", "nft", "nft.gno"]] as const : []),
   ["The site as text", "home", "home.gno"],
 ] as const;
 
@@ -44,12 +43,16 @@ const VERIFY = [
 const CAN = [
   "Import curated and Audius tracks (through the radio, so they join their stations); create curated profiles and assign one to the artist who proved it (verified by the moderator), or free a reserved name; verify or un-verify an artist, cancel a pending verification or undo a wrong one; name the verification robot; allow an audio host.",
   "Hide or restore tracks, albums, artists, playlists and concerts, with a public reason; resolve reports; restore a dedication hidden by mistake or lift a dedication pause; name the dedication robot.",
-  "Remove a track from a station's rotation or put it back, take a pick off the queue, add a curator pick; set the monthly goal, the treasury address and the ticket service fee (10 GNOT at most).",
-  "Set the app's link and the contact line on gnoweb, and pass the admin role on (offered, then accepted) or give it up.",
+  "Remove a track from a station's rotation or put it back, take a pick off the queue, add a curator pick; set the monthly goal, the treasury address and the ticket service fee (10 GNOT at most): a new treasury or fee takes over 72 hours later, in public, and the guardian can cancel it until then.",
+  "Set the app's link (it too takes over 72 hours later, cancellable by the guardian) and the contact line on gnoweb, and pass the admin role on (offered, then accepted) or give it up.",
 ];
 
-// The owner of the data realm (data.gno) and its guardian, apart from the admin.
-const UPGRADE = "Every record lives in one permanent data realm. Its owner can propose new rules realms, which take over only 72 hours after they are all on chain, and can pause writes. A separate guardian can only pause and cancel a pending release; the owner can replace the guardian only 144 hours after announcing it. Neither can edit a record or touch a promo budget. A funder can withdraw a budget even while GnoRadio is paused, and a pause pushes back every refund still to collect by its length.";
+// The owner of the data realm (data.gno) and its guardian, apart from the admin. The data realm is never
+// replaced: onyx's, deployed first, keeps a 72 h DELAY and predates HANDOVER, Veto and Endorse (docs/DEPLOY.md).
+const GUARD = NETWORK === "onyx"
+  ? "A separate guardian can only pause and cancel a pending release; the owner can replace the guardian only 144 hours after announcing it."
+  : "A separate guardian can only pause and cancel a pending release, veto a change of hands, and lock an owner change it approves against a stolen copy of the owner key: the owner role passes on or is renounced, and the guardian is replaced, only 72 hours after it is announced in public, and a replacement announced after a veto waits 30 days and cannot be vetoed.";
+const UPGRADE = `Every record lives in one permanent data realm. Its owner can propose new rules realms, which take over only ${RELEASE_DELAY_HOURS} hours after they are all on chain, and can pause writes. ${GUARD} Neither can edit a record or touch a promo budget. A funder can withdraw a budget even while GnoRadio is paused, and a pause pushes back every refund still to collect by its length.`;
 
 
 /** liveFacts: what GnoRadio holds now, as number and label pairs; a zero says nothing, so it is left out. */

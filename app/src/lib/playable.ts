@@ -7,7 +7,10 @@ import type { Track } from "./types";
 // reads only each source's metadata, a few at a time, and the answer is kept in
 // the browser (a working track for a week, a dead one for 6 hours, so a
 // gateway outage does not hide a track for long). The player also reports a
-// track whose every source failed.
+// track whose every source failed. An Audius or Jamendo pointer is never probed:
+// /api/meta already says whether the platform streams it (lib/refs.ts drops the
+// ones it does not), and a probe would fetch the very files the player wants.
+// No probe starts while the player loads a track (holdProbes): first sound first.
 
 type Media = Pick<Track, "id" | "audio">;
 type Status = "ok" | "dead";
@@ -33,9 +36,12 @@ function record(id: number, s: Status) {
   subscribers.forEach((f) => { f(); });
 }
 
-/** status is what is known of a track's audio: "dead" with no source at all, undefined until probed. */
+const POINTER = /^(audius|jamendo):/;
+
+/** status is what is known of a track's audio: "dead" with no source at all, undefined until probed. A Jamendo
+ * pointer has no source until its bucket's meta comes (lib/refs.ts): unknown then, not dead. */
 export function status(t: Media): Status | undefined {
-  if (mediaURLs(t.audio).length === 0) return "dead";
+  if (mediaURLs(t.audio).length === 0 && !t.audio.startsWith("jamendo:")) return "dead";
   const k = known.get(t.id);
   return k && Date.now() - k.at < TTL[k.s] ? k.s : undefined;
 }
@@ -80,9 +86,16 @@ export async function probe(t: Media): Promise<boolean | undefined> {
 const waiting: Media[] = [];
 const queued = new Set<number>();
 let running = 0;
+let held = false;
+
+/** holdProbes stops new probes while on (the player is loading a track), and lets the queue go on once off. */
+export function holdProbes(on: boolean) {
+  held = on;
+  pump();
+}
 
 function pump() {
-  while (running < PARALLEL && waiting.length > 0) {
+  while (!held && running < PARALLEL && waiting.length > 0) {
     const t = waiting.shift();
     if (!t) return;
     running++;
@@ -93,9 +106,9 @@ function pump() {
   }
 }
 
-/** check queues a probe of t unless its status is known or one is on its way. */
+/** check queues a probe of t unless it is a pointer, its status is known or one is on its way. */
 export function check(t: Media) {
-  if (status(t) !== undefined || queued.has(t.id)) return;
+  if (POINTER.test(t.audio) || status(t) !== undefined || queued.has(t.id)) return;
   queued.add(t.id);
   waiting.push(t);
   pump();
@@ -107,7 +120,7 @@ let io: IntersectionObserver | null = null;
 
 /** checkWhenSeen is a ref callback: it probes t once its element is on screen. */
 export const checkWhenSeen = (t: Media) => (el: Element | null) => {
-  if (!el || status(t) !== undefined) return;
+  if (!el || POINTER.test(t.audio) || status(t) !== undefined) return;
   if (typeof IntersectionObserver === "undefined") { check(t); return; }
   io ??= new IntersectionObserver((entries) => {
     for (const e of entries) {
@@ -139,5 +152,6 @@ export function resetPlayable() {
   waiting.length = 0;
   queued.clear();
   running = 0;
+  held = false;
   version++;
 }

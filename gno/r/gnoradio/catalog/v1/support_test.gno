@@ -7,14 +7,63 @@ import (
 	"gno.land/p/gnoradio/text/v0"
 	"gno.land/p/nt/uassert/v0"
 	"gno.land/p/nt/urequire/v0"
+	"gno.land/r/gnoradio/data"
 )
 
 // treasuryTo points the treasury at a fresh wallet and returns it.
 func treasuryTo(cur realm) address {
 	to := who("treasury")
-	testing.SetRealm(testing.NewUserRealm(boss))
-	SetTreasury(cross(cur), to)
+	treasuryNow(cur, to)
 	return to
+}
+
+// treasuryNow puts a treasury in force at once, as SetTreasury does
+// claimDelay later (TestTreasuryWaits), so the test clock stays put.
+func treasuryNow(cur realm, to address) {
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gnoradio/catalog/v1"))
+	data.Set(cross(cur), cConfig, "treasury", to.String())
+}
+
+// A treasury change is public for claimDelay, then takes over by itself;
+// the admin or the guardian cancels it meanwhile, a new one restarts the
+// clock.
+func TestTreasuryWaits(cur realm, t *testing.T) {
+	old, dave, erin := treasuryTo(cur), who("dave"), who("erin")
+	testing.SetRealm(testing.NewUserRealm(boss))
+	SetTreasury(cross(cur), dave)
+	next, at := TreasuryNext()
+	uassert.Equal(t, old, Treasury())
+	uassert.Equal(t, dave, next)
+	uassert.Equal(t, now()+claimDelay, at)
+	urequire.True(t, strings.Contains(SupportJSON(), `"treasury":"`+old.String()+`","treasuryNext":"`+dave.String()+`","treasuryAt":`+text.Itoa64(at)+`,`), SupportJSON())
+	testing.SkipHeights(claimDelay/5 - 2)
+	SetTreasury(cross(cur), erin) // restarts the clock
+	testing.SkipHeights(claimDelay/5 - 2)
+	uassert.Equal(t, old, Treasury())
+	testing.SkipHeights(3)
+	uassert.Equal(t, erin, Treasury())
+	next, at = TreasuryNext()
+	uassert.Equal(t, address(""), next)
+	uassert.Equal(t, int64(0), at)
+
+	// cancelled by the admin or the data guardian, nobody else
+	SetTreasury(cross(cur), dave)
+	testing.SetRealm(testing.NewUserRealm(who("carol")))
+	uassert.AbortsWithMessage(t, cur, "catalog: admin only", func() { CancelTreasury(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	CancelTreasury(cross(cur))
+	uassert.AbortsWithMessage(t, cur, "catalog: no treasury change pending", func() { CancelTreasury(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(boss))
+	SetTreasury(cross(cur), "")
+	CancelTreasury(cross(cur))
+	testing.SkipHeights(claimDelay/5 + 1)
+	uassert.Equal(t, erin, Treasury())
+	SetTreasury(cross(cur), "") // switching support off waits too
+	uassert.Equal(t, erin, Treasury())
+	testing.SkipHeights(claimDelay/5 + 1)
+	uassert.Equal(t, address(""), Treasury())
+	uassert.AbortsWithMessage(t, cur, "catalog: no treasury change pending", func() { CancelTreasury(cross(cur)) })
+	treasuryNow(cur, "") // the next test starts its clock afresh: leave nothing pending
 }
 
 func TestSupportGnoRadio(cur realm, t *testing.T) {
@@ -117,8 +166,7 @@ func TestActivityRing(cur realm, t *testing.T) {
 }
 
 func TestNoTreasuryNoSupport(cur realm, t *testing.T) {
-	testing.SetRealm(testing.NewUserRealm(boss))
-	SetTreasury(cross(cur), "")
+	treasuryNow(cur, "")
 	urequire.True(t, strings.Contains(SupportJSON(), `"treasury":""`), SupportJSON())
 	alice, aid := artist(cur, "alice")
 	carol := who("carol")

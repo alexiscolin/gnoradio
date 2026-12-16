@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icons";
 import { Help } from "./Help";
-import { CHAIN_ID, type Call, WALLET_RPC, hasAdena } from "../lib/gno";
-import { gnokeyAddress, gnokeyCommand, setGnokeyAddress } from "../lib/gnokey";
+import { CHAIN_ID, CONCERTS, type Call, WALLET_RPC, hasAdena } from "../lib/gno";
+import { REFUND_SHORT, TICKET_LOCK } from "../lib/concerts";
+import { gnot } from "../lib/format";
+import { FLOOR_PRICE, gasPrice, gnokeyAddress, gnokeyCommand, setGnokeyAddress } from "../lib/gnokey";
 
 const KEY = "gnoradio.gnokeyName";
 const savedKey = () => { try { return localStorage.getItem(KEY) ?? ""; } catch { return ""; } };
@@ -17,7 +19,9 @@ export function GnokeySheet({ label, call, onClose }: { readonly label: string; 
   }, []);
   const [key, setKey] = useState(savedKey);
   const [copied, setCopied] = useState(false);
-  const command = gnokeyCommand(call, CHAIN_ID, WALLET_RPC, key);
+  const [price, setPrice] = useState(FLOOR_PRICE);
+  useEffect(() => { void gasPrice().then(setPrice); }, []);
+  const command = gnokeyCommand(call, CHAIN_ID, WALLET_RPC, key, price);
   const copy = async () => {
     await navigator.clipboard.writeText(command);
     setCopied(true);
@@ -40,9 +44,13 @@ export function GnokeySheet({ label, call, onClose }: { readonly label: string; 
           <input className="mono" defaultValue={gnokeyAddress()} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={40} placeholder="g1… (gnokey list shows it)"
             onChange={(e) => { setGnokeyAddress(e.target.value); }} />
         </label>
+        {CONCERTS && call.func === "BuyTicket" && (
+          <p className="small">{call.send ? `It sends ${gnot(call.send)} (the price and any service fee)` : "Free"}, pays the network fee written in it (-gas-fee), and leaves {TICKET_LOCK}.{call.send ? ` ${REFUND_SHORT}` : ""}</p>
+        )}
         <pre className="mono gnokey-cmd">{command}</pre>
         <button className="send" onClick={() => void copy()}>{copied ? "Copied" : "Copy command"}</button>
         <p className="muted small">Paste it in a terminal and type your key's password. Done when it prints <b>OK!</b>; close this to refresh.</p>
+        <p className="muted small">It says <b>insufficient fees</b>? The network fee rose: <button className="link" onClick={() => { setCopied(false); void gasPrice().then(setPrice); }}>read the fee again</button>, then copy the new command.</p>
         {call.func.startsWith("QueueWithNote") && <p className="muted small">Run it within 10 minutes: the dedication approval expires.</p>}
       </div>
     </dialog>

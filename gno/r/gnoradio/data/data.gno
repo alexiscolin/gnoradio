@@ -6,9 +6,15 @@
 // Only that role's writer realm writes it; anyone reads. A release (new
 // writers for one or more roles) takes over DELAY after every new realm said
 // Ready, all at once, and no data moves. The owner proposes and cancels
-// releases, pauses and resumes roles, passes the role on or renounces it, and
-// can replace the guardian 2x DELAY after saying so. The guardian can only
-// pause and cancel a release. This realm is never replaced: keep it small.
+// releases, pauses and resumes roles, and renounces its role. Every change
+// of hands is public for HANDOVER first: the owner role (Offer, then Accept),
+// its renouncing (Offer to this realm's own address, then Renounce) and the
+// owner's replacement of the guardian (GuardianReplace). The guardian can
+// veto each, naming what it vetoes (Veto), except the replacement announced
+// after it vetoed one: that one waits SLOW and cannot be vetoed. It can lock
+// an owner change it approves (Endorse), so a stolen copy of the owner key
+// cannot withdraw or replace it. The guardian can otherwise only pause and
+// cancel a release. This realm is never replaced: keep it small.
 package data
 
 import (
@@ -25,8 +31,21 @@ import (
 )
 
 // DELAY is how long a ready release waits before it takes over. It is a
-// constant so that it can never be shortened.
+// constant so that it can never be shortened. A release hands every role's
+// writes and the vault's holds and payouts to new code, so it is the shortest
+// warning of all: the guardian must watch at least every DELAY (12 h) to
+// pause or cancel a bad one (the owner's choice, kept on mainnet).
 const DELAY = 12 * 3600
+
+// HANDOVER is how long an owner change or a guardian replacement is public
+// before it can take over: the catalog's claim delay. It is longer than DELAY,
+// so the guardian's 12 h watch covers it too. SLOW is the wait of a guardian replacement
+// announced after the guardian vetoed one, which it cannot veto: a guardian
+// blocks handovers for at most SLOW + HANDOVER.
+const (
+	HANDOVER = 72 * 3600
+	SLOW     = 30 * 24 * 3600
+)
 
 // Limits: every call is bounded.
 const (
@@ -59,6 +78,12 @@ var (
 
 	nextGuardian address // the owner's replacement for the guardian, "" if none
 	guardianAt   int64   // when nextGuardian takes over
+	guardianSlow bool    // nextGuardian was announced after a veto: SLOW, no veto
+	vetoed       bool    // the guardian vetoed a replacement since the last one took over
+
+	nextOwner address // the owner's offer, "" if none; this realm's own address: a renounce
+	ownerAt   int64   // when nextOwner may Accept, or the owner Renounce
+	endorsed  bool    // the guardian locked nextOwner (Endorse): no Offer until Accept or Veto
 )
 
 func init() {
@@ -286,29 +311,67 @@ func Pause(cur realm, r string, on bool) {
 }
 
 // Renounce gives the owner role up: writers never change again and nothing
-// can be paused. Refused while a role is paused, which could then never
-// write again. It drops the release not yet in force.
+// can be paused. It is an owner change like any other: Offer the role to
+// this realm's own address (nobody can Accept it), then Renounce once
+// HANDOVER passed, unless the guardian vetoed it. Refused while a role is
+// paused, which could then never write again. It drops the release not yet
+// in force.
 func Renounce(cur realm) {
 	onlyOwner(cur)
+	if nextOwner != chain.PackageAddress(self) {
+		panic("data: Offer the owner role to " + chain.PackageAddress(self).String() + " first")
+	}
+	if now() < ownerAt {
+		panic("data: renouncing takes over at " + strconv.FormatInt(ownerAt, 10))
+	}
 	for i := range roles {
 		if paused[i] {
 			panic("data: resume every role first")
 		}
 	}
 	drop()
+	nextOwner, ownerAt = "", 0
 	owner.Renounce(0, cur)
 }
 
-// Offer offers the owner role to an address (offering it to the owner
-// cancels the offer); Accept takes it.
+// Offer offers the owner role to an address, which can Accept it HANDOVER
+// later unless the guardian vetoes it (this realm's own address: Renounce).
+// A new offer replaces the old one and restarts the clock; offering it to
+// the owner or "" withdraws it. Refused once the guardian endorsed the
+// pending one. Owner only.
 func Offer(cur realm, to address) {
-	noPayment()
-	owner.Offer(0, cur, to)
+	onlyOwner(cur)
+	settleGuardian() // a replaced guardian's endorsement ends with it
+	if endorsed {
+		panic("data: the guardian endorsed the owner change to " + nextOwner.String() + ": it stands until Accept or Veto")
+	}
+	if to == "" || to == owner.Holder() {
+		nextOwner, ownerAt = "", 0
+		chain.Emit("OwnerChangeCancelled")
+		return
+	}
+	if !role.Canonical(to) {
+		panic("data: not an address")
+	}
+	nextOwner, ownerAt = to, now()+HANDOVER
+	chain.Emit("OwnerChanging", "to", to.String(), "at", strconv.FormatInt(ownerAt, 10))
 }
 
+// Accept takes the owner role offered to the caller, once HANDOVER passed.
+// An offer to this realm's own address is a renounce: nobody accepts it.
 func Accept(cur realm) {
 	noPayment()
-	owner.Accept(0, cur)
+	c := cur.Previous().Address()
+	if nextOwner == "" || c != nextOwner || c == chain.PackageAddress(self) {
+		panic("data: nothing offered to you")
+	}
+	if now() < ownerAt {
+		panic("data: the owner change takes over at " + strconv.FormatInt(ownerAt, 10))
+	}
+	from := owner.Holder()
+	owner = role.New("owner", c)
+	nextOwner, ownerAt, endorsed = "", 0, false
+	chain.Emit("RoleChanged", "role", "owner", "from", from.String(), "to", c.String())
 }
 
 // GuardianOffer and GuardianAccept pass the guardian role in two steps; the
@@ -335,24 +398,83 @@ func GuardianRenounce(cur realm) {
 
 // GuardianReplace is the owner's way out of a lost or stolen guardian key,
 // which could otherwise cancel every release and pause after every resume
-// for good: to becomes the guardian 2x DELAY (a day) later. The guardian
-// cannot cancel it; the owner withdraws it with to = "" or announces another
-// one, which restarts the clock. The wait outlasts a release's DELAY, so a
-// stolen owner key that replaces the guardian is public for a day before
-// its own release can even start its 12 hours. Owner only.
+// for good: to becomes the guardian HANDOVER later, and the guardian can
+// veto it (Veto). The first replacement announced after a veto waits SLOW
+// instead and cannot be vetoed, so a stolen owner key needs a month in
+// public to take the guardian, while a guardian gone bad blocks for at most
+// SLOW + HANDOVER. The owner withdraws a replacement with to = "" or
+// announces another one, which restarts the clock. Owner only.
 func GuardianReplace(cur realm, to address) {
 	onlyOwner(cur)
 	settleGuardian()
 	if to == "" {
-		nextGuardian, guardianAt = "", 0
+		nextGuardian, guardianAt, guardianSlow = "", 0, false
 		chain.Emit("GuardianReplaceCancelled")
 		return
 	}
 	if !role.Canonical(to) {
 		panic("data: not an address")
 	}
-	nextGuardian, guardianAt = to, now()+2*DELAY
-	chain.Emit("GuardianReplacing", "to", to.String(), "at", strconv.FormatInt(guardianAt, 10))
+	wait := int64(HANDOVER)
+	if vetoed {
+		wait = SLOW
+	}
+	nextGuardian, guardianAt, guardianSlow = to, now()+wait, vetoed
+	chain.Emit("GuardianReplacing", "to", to.String(), "at", strconv.FormatInt(guardianAt, 10),
+		"vetoable", strconv.FormatBool(!vetoed))
+}
+
+// Endorse locks the pending owner change to to, which the guardian
+// approves: Offer is refused until to Accepts or the guardian vetoes it, so
+// a stolen copy of the owner key can neither withdraw nor replace it. It does
+// not shorten HANDOVER, and a renounce is not endorsed. A guardian replaced
+// by the owner takes its endorsement with it. Guardian only.
+func Endorse(cur realm, to address) {
+	settleGuardian()
+	guardian.Must(0, cur)
+	noPayment()
+	if to == "" || to != nextOwner {
+		panic("data: no owner change to " + to.String() + " pending")
+	}
+	if to == chain.PackageAddress(self) {
+		panic("data: a renounce is not endorsed")
+	}
+	endorsed = true
+	chain.Emit("OwnerChangeEndorsed", "to", to.String())
+}
+
+// Veto drops the owner change (what = "owner") or the guardian replacement
+// ("guardian") to to, not yet in force, but not a replacement announced after
+// a veto. Naming to refuses a veto that would land on another change than the
+// one the guardian saw. Guardian only.
+func Veto(cur realm, what string, to address) {
+	settleGuardian()
+	guardian.Must(0, cur)
+	noPayment()
+	var p address
+	switch what {
+	case "owner":
+		p = nextOwner
+	case "guardian":
+		if guardianSlow {
+			panic("data: this replacement cannot be vetoed")
+		}
+		p = nextGuardian
+	default:
+		panic(`data: veto "owner" or "guardian"`)
+	}
+	if p == "" {
+		panic("data: no " + what + " change pending")
+	}
+	if p != to {
+		panic("data: the pending " + what + " change is to " + p.String() + ", not " + to.String())
+	}
+	if what == "owner" {
+		nextOwner, ownerAt, endorsed = "", 0, false
+	} else {
+		nextGuardian, guardianAt, vetoed = "", 0, true
+	}
+	chain.Emit("Vetoed", "what", what, "to", to.String())
 }
 
 // settleGuardian puts a replacement whose wait is over in force: a fresh
@@ -363,7 +485,7 @@ func settleGuardian() {
 	}
 	from := guardian.Holder()
 	guardian = role.New("guardian", nextGuardian)
-	nextGuardian, guardianAt = "", 0
+	nextGuardian, guardianAt, guardianSlow, vetoed, endorsed = "", 0, false, false, false
 	chain.Emit("RoleChanged", "role", "guardian", "from", from.String(), "to", guardian.Holder().String())
 }
 
@@ -396,10 +518,14 @@ func Guardian() address {
 }
 
 // Writers is the state of every role, as JSON: {"owner","pendingOwner",
-// "guardian","pendingGuardian","nextGuardian","guardianAt","at","roles":
-// {"catalog":{"writer","paused","proposed","ready"},…}}. at is the unix time
-// a ready release takes over, guardianAt the time nextGuardian (the owner's
-// GuardianReplace) does.
+// "ownerAt","ownerEndorsed","guardian","pendingGuardian","nextGuardian",
+// "guardianAt","guardianVetoable","at","roles":{"catalog":{"writer","paused",
+// "proposed","ready"},…}}. at is the unix time a ready release takes over;
+// pendingOwner (the owner's Offer) may Accept from ownerAt, or is this
+// realm's own address for a renounce; ownerEndorsed: the guardian locked it
+// (Endorse), so the owner can no longer withdraw it; nextGuardian
+// (the owner's GuardianReplace) takes over at guardianAt, and the guardian
+// can veto it while guardianVetoable.
 func Writers() string {
 	var sb strings.Builder
 	m, t := matured(), at
@@ -411,9 +537,11 @@ func Writers() string {
 	if g == ng && ga != 0 && now() >= ga {
 		ng, ga = "", 0 // in force already
 	}
-	sb.WriteString(`{"owner":"` + owner.Holder().String() + `","pendingOwner":"` + owner.Pending().String() +
-		`","guardian":"` + g.String() + `","pendingGuardian":"` + gp.String() +
+	sb.WriteString(`{"owner":"` + owner.Holder().String() + `","pendingOwner":"` + nextOwner.String() +
+		`","ownerAt":` + strconv.FormatInt(ownerAt, 10) + `,"ownerEndorsed":` + strconv.FormatBool(endorsed) +
+		`,"guardian":"` + g.String() + `","pendingGuardian":"` + gp.String() +
 		`","nextGuardian":"` + ng.String() + `","guardianAt":` + strconv.FormatInt(ga, 10) +
+		`,"guardianVetoable":` + strconv.FormatBool(ng != "" && !guardianSlow && g != "") +
 		`,"at":` + strconv.FormatInt(t, 10) + `,"roles":{`)
 	for i, r := range roles {
 		w, p, rd := Writer(r), proposed[i], ready[i]

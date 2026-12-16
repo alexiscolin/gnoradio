@@ -15,6 +15,8 @@ func TestCuratorQueueAndActivity(cur realm, t *testing.T) {
 	frank := testutils.TestAddress("frank_curator")
 	testing.SetRealm(testing.NewUserRealm(frank))
 	catalog.RegisterArtist(cross(cur), "Frank Curated", "")
+	publish(cur, "C Zero", 5, "1:00") // on air now: a pick of it is refused
+	publish(cur, "C Next", 5, "1:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "C One", 5, "1:00")
 	b := publish(cur, "C Two", 5, "1:00")
 	c := publish(cur, "C Three", 5, "1:00")

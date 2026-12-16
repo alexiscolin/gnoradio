@@ -1,10 +1,11 @@
 // Link previews: what a shared page shows in a preview (title, line, cover),
 // read on-chain. Shared by the edge function meta.ts (the tags, Deno) and the
 // function og.mts (the image, Node): plain fetch, nothing else.
-import { fnv, utf8Base64 } from "../src/lib/format.ts";
+import { bareTitle, fnv, utf8Base64 } from "../src/lib/format.ts";
 import { nickname } from "../src/lib/nickname.ts";
 import { isAddress, unquote } from "../src/lib/proof.ts";
-import { REALMS, SAFE } from "../src/lib/realms.ts";
+import { concertsOn } from "../src/lib/network.ts";
+import { REALMS, SAFE, runtimeEnv } from "../src/lib/realms.ts";
 import { FEATURES_META, FEATURES_NAME } from "../src/lib/seo.ts";
 
 export interface Card {
@@ -47,15 +48,19 @@ export const qeval = async (rpc: string, realm: string, expr: string): Promise<s
 const read = async <T>(rpc: string, realm: string, expr: string): Promise<T> => JSON.parse(await qeval(rpc, realm, expr)) as T;
 
 /**
- * named gives an Audius or Jamendo pointer (no title on chain) the platform's
- * name as title and artist. A preview never calls the platforms: they are read
- * for /api/meta (bounded by the chain, an hour of cache) and nothing else.
+ * named is a track as a preview shows it: its title without a leading track number ("01 - Foo"). An Audius or
+ * Jamendo pointer keeps no title on chain and a preview never calls the platforms (they are read for /api/meta,
+ * bounded by the chain, and nothing else): it goes untitled and unsigned, never under a made-up name.
  */
 function named(t: Track): Track {
-  if (t.title !== "" || !/^(audius|jamendo):/.test(t.audio)) return t;
-  const platform = t.audio.startsWith("jamendo:") ? "Jamendo" : "Audius";
-  return { ...t, title: `${platform} track`, artistName: `${platform} artist`, cover: "" };
+  if (t.title === "" && /^(audius|jamendo):/.test(t.audio)) return { ...t, artistName: "", cover: "" };
+  return { ...t, title: bareTitle(t.title) };
 }
+const A_TRACK = "A track on GnoRadio";
+/** line is "Title · Artist", either part left out when unknown. */
+const line = (t: Track): string => [t.title, t.artistName].filter(Boolean).join(" · ");
+/** about is "Title by Artist", or "a track" for an untitled pointer. */
+const about = (t: Track): string => (t.title ? `${t.title}${t.artistName ? ` by ${t.artistName}` : ""}` : "a track");
 
 /** art is the track's real cover, as Cover.tsx resolves it: its own cover (a pointer has none: the generated one). */
 const art = (t: Track): string => t.cover;
@@ -76,15 +81,17 @@ export async function cardOf(rpc: string, path: string): Promise<Card | null> {
       if (id === undefined) return null;
       const t = await track(id);
       return {
-        path: `/track/${id}`, kicker: LISTEN, title: t.title, by: t.artistName, art: art(t), seed: seed(t),
-        page: `${t.title} · ${t.artistName} · GnoRadio`,
-        description: `Listen to ${t.title} by ${t.artistName} on GnoRadio, the community radio on gno.land.`,
-        alt: `Cover of ${t.title} by ${t.artistName}, on GnoRadio`,
+        path: `/track/${id}`, kicker: LISTEN, title: t.title || A_TRACK, by: t.artistName, art: art(t), seed: seed(t),
+        page: t.title ? `${line(t)} · GnoRadio` : A_TRACK,
+        description: `Listen to ${about(t)} on GnoRadio, the community radio on gno.land.`,
+        alt: `Cover of ${about(t)}, on GnoRadio`,
       };
     }
     case "artist": {
       if (id === undefined) return null;
-      const a = await read<{ name: string; bio: string; tracks: number[]; verified?: boolean; proofHost?: string }>(rpc, REALMS.catalog, `ArtistJSON(${id})`);
+      const raw = await read<{ name: string; bio: string; tracks: number[]; verified?: boolean; proofHost?: string }>(rpc, REALMS.catalog, `ArtistJSON(${id})`);
+      // A pointer's artist keeps no name on chain (the platform has it): a neutral one, never a made-up name.
+      const a = { ...raw, name: raw.name || "An artist" };
       const latest = a.tracks.length ? await listed(Math.max(...a.tracks)) : null;
       // The host a verified artist's proof was found on (ArtistJSON's proofHost), "" when unknown.
       const host = a.verified && /^[a-z0-9.-]{1,253}$/i.test(a.proofHost ?? "") ? (a.proofHost ?? "").toLowerCase() : "";
@@ -92,7 +99,7 @@ export async function cardOf(rpc: string, path: string): Promise<Card | null> {
       // A ✓ only proves control of a domain, so the domain is named.
       const status = a.verified ? (host ? `Verified via ${host}` : "Verified artist") : "Unverified profile";
       return {
-        path: `/artist/${id}`, kicker: a.verified ? `Artist · ${host ? `verified via ${host}` : "verified"}` : "Artist · unverified profile", title: a.name, by: latest ? `Latest: ${latest.title}` : "",
+        path: `/artist/${id}`, kicker: a.verified ? `Artist · ${host ? `verified via ${host}` : "verified"}` : "Artist · unverified profile", title: a.name, by: latest?.title ? `Latest: ${latest.title}` : "",
         art: latest ? art(latest) : "", seed: latest ? seed(latest) : `${id}${a.name}`,
         page: `${a.name} · GnoRadio`,
         description: a.verified
@@ -123,13 +130,13 @@ export async function cardOf(rpc: string, path: string): Promise<Card | null> {
       const st = stations.find((s) => s.id === Number(sid));
       if (!st) return null;
       const t = st.now.track > 0 ? await track(st.now.track) : null;
-      const onAir = t ? `${t.title} · ${t.artistName}` : "";
+      const onAir = t ? line(t) : "";
       return {
-        path: `/live/${sid}`, kicker: `On air now · ${st.name}`, title: t?.title ?? st.name, by: t?.artistName ?? "",
+        path: `/live/${sid}`, kicker: `On air now · ${st.name}`, title: t && t.title !== "" ? t.title : st.name, by: t?.artistName ?? "",
         art: t ? art(t) : "", seed: t ? seed(t) : `${sid}${st.name}`,
-        page: t ? `On air now on ${st.name}: ${onAir}` : `${st.name} live · GnoRadio`,
+        page: onAir ? `On air now on ${st.name}: ${onAir}` : `${st.name} live · GnoRadio`,
         description: `Tune in to ${st.name} on GnoRadio, the community radio on gno.land: pick what plays next for everyone.`,
-        alt: t ? `On air now on GnoRadio ${st.name}: ${onAir}` : `GnoRadio ${st.name}`,
+        alt: onAir ? `On air now on GnoRadio ${st.name}: ${onAir}` : `GnoRadio ${st.name}`,
       };
     }
     case "listener": {
@@ -150,7 +157,8 @@ export async function cardOf(rpc: string, path: string): Promise<Card | null> {
     }
     case "concerts":
     case "door": {
-      // /concerts/3 names the concert, /door/7-g1… a ticket for one.
+      // /concerts/3 names the concert, /door/7-g1… a ticket for one; no card where the app shows no concert (mainnet).
+      if (!concertsOn(runtimeEnv("VITE_NETWORK"))) return null;
       const [rawTicket = "", holder = ""] = arg.split("-");
       const ticket = canonicalId(rawTicket);
       const expr = kind === "door"

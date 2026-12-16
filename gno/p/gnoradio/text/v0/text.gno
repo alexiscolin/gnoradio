@@ -119,10 +119,10 @@ func Flag(b bool) string {
 // URLChars accepts only URL-safe characters (A-Z a-z 0-9 - . _ ~ : / ? # =
 // & % + @): safe in markdown link destinations and JSON as is.
 func URLChars(s string) bool {
-	for _, c := range s {
-		switch {
+	for i := 0; i < len(s); i++ { // bytes: any byte of a multi-byte rune is refused (cheaper than ContainsRune)
+		switch c := s[i]; {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
-		case strings.ContainsRune("-._~:/?#=&%+@", c):
+		case c == '-', c == '.', c == '_', c == '~', c == ':', c == '/', c == '?', c == '#', c == '=', c == '&', c == '%', c == '+', c == '@':
 		default:
 			return false
 		}
@@ -130,7 +130,45 @@ func URLChars(s string) bool {
 	return true
 }
 
-// HTTPS accepts an https link of URL-safe characters, 11 to max bytes.
+// HTTPS accepts an https link of URL-safe characters, 11 to max bytes, whose
+// authority is a plain host name with an optional port: no user info
+// ("https://gno.land@evil.example" goes to evil.example), at least one dot,
+// labels of letters, digits and inner hyphens.
 func HTTPS(s string, max int) bool {
-	return strings.HasPrefix(s, "https://") && len(s) > 10 && len(s) <= max && URLChars(s)
+	if !strings.HasPrefix(s, "https://") || len(s) <= 10 || len(s) > max || !URLChars(s) {
+		return false
+	}
+	dots, prev := 0, byte('.')
+	for i := len("https://"); i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '/' || c == '?' || c == '#':
+			i = len(s)
+			continue
+		case c == ':': // a port: 1 to 5 digits up to the path
+			j := i + 1
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+			if j == i+1 || j > i+6 || j < len(s) && s[j] != '/' && s[j] != '?' && s[j] != '#' {
+				return false
+			}
+			i = len(s)
+			continue
+		case c == '.':
+			if prev == '.' || prev == '-' {
+				return false
+			}
+			dots++
+		case c == '-':
+			if prev == '.' {
+				return false
+			}
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		default:
+			return false
+		}
+		prev = c
+	}
+	return dots > 0 && prev != '.' && prev != '-'
 }

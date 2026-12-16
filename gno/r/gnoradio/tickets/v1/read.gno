@@ -54,11 +54,28 @@ func Attended(holder address) int { return text.Atoi(get(cAttended, holder.Strin
 // it changed hands since, or it was checked in. CheckIn takes it for 10
 // minutes.
 func PresentedAt(ticketID int, code string) int64 {
+	return presentedAt(ticketID, nft.Holder(ticketID), code)
+}
+
+// presentedAt is when holder last presented the ticket with code, 0 if not.
+func presentedAt(ticketID int, holder address, code string) int64 {
 	rec := get(cPresent, store.Pad(ticketID))
-	if rec == "" || code == "" || address(store.Field(rec, 0)) != nft.Holder(ticketID) || store.Field(rec, 2) != code {
+	if rec == "" || code == "" || address(store.Field(rec, 0)) != holder || store.Field(rec, 2) != code {
 		return 0
 	}
 	return text.Atoi64(store.Field(rec, 1))
+}
+
+// DoorStaff lists the wallets that check tickets in at a concert besides
+// its artist (SetDoorStaff), at most 10.
+func DoorStaff(eventID int) []address {
+	p := store.Pad(eventID)
+	keys, _ := store.Rows(data.Page(cStaff, p+"/", p+"0", maxStaff, false))
+	out := make([]address, len(keys))
+	for i, k := range keys {
+		out[i] = address(k[len(p)+1:])
+	}
+	return out
 }
 
 // ServiceFee returns the per-ticket service fee in ugnot (0 while no treasury is set).
@@ -245,7 +262,19 @@ func TicketsOfJSON(owner address) string {
 	return b.String()
 }
 
-// FeesJSON returns the ticket service fee and where it goes.
+// ServiceFeeNext is the service fee change on its way and when it takes
+// over (0, 0 if none).
+func ServiceFeeNext() (int64, int64) {
+	_, next, at := pendingFee()
+	return text.Atoi64(next), at
+}
+
+// FeesJSON returns the ticket service fee and where it goes, and the
+// changes on their way (serviceFeeAt, treasuryAt: 0 if none).
 func FeesJSON() string {
-	return `{"serviceFee":` + text.Itoa64(serviceFee()) + `,"treasury":` + text.Str(catalog.Treasury().String()) + `}`
+	fee, feeAt := ServiceFeeNext()
+	to, toAt := catalog.TreasuryNext()
+	return `{"serviceFee":` + text.Itoa64(serviceFee()) + `,"treasury":` + text.Str(catalog.Treasury().String()) +
+		`,"serviceFeeNext":` + text.Itoa64(fee) + `,"serviceFeeAt":` + text.Itoa64(feeAt) +
+		`,"treasuryNext":` + text.Str(to.String()) + `,"treasuryAt":` + text.Itoa64(toAt) + `}`
 }

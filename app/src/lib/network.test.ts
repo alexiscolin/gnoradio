@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endpoints } from "./network";
+import { concertsOn, endpoints, isNetwork, releaseDelayHours } from "./network";
 
 describe("endpoints", () => {
   it("presets each network", () => {
@@ -20,5 +20,21 @@ describe("endpoints", () => {
   it("lets each variable override its preset value", () => {
     const e = endpoints({ VITE_NETWORK: "mainnet", VITE_RPC: "/rpc", VITE_GNOWEB: "https://example.org" }, "dev");
     expect(e).toMatchObject({ chainId: "gnoland-1", rpc: "/rpc", walletRpc: "https://rpc.gno.land:443", gnoweb: "https://example.org" });
+  });
+
+  it("turns concerts off on mainnet only", () => {
+    expect(concertsOn("mainnet")).toBe(false);
+    for (const n of ["onyx", "dev", undefined, "", "gnoland1"]) expect(concertsOn(n)).toBe(true);
+  });
+
+  it("knows each network's data.DELAY: onyx's data realm keeps 72 h, the source 12 h", () => {
+    expect(releaseDelayHours("onyx")).toBe(72);
+    expect(releaseDelayHours("mainnet")).toBe(12);
+    expect(releaseDelayHours("dev")).toBe(12);
+  });
+
+  it("names only the three presets as networks (a production build refuses the rest)", () => {
+    for (const n of ["dev", "onyx", "mainnet"]) expect(isNetwork(n)).toBe(true);
+    for (const n of [undefined, "", "gnoland1", "Mainnet"]) expect(isNetwork(n)).toBe(false);
   });
 });

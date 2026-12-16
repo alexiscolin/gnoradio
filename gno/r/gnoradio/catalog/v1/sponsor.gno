@@ -65,6 +65,15 @@ type budget struct {
 	Gen    int // funding generation (see above)
 }
 
+// guarded refuses to put coins in the vault while the data realm's guardian
+// is missing or is its owner: a stolen owner key could then propose a
+// release that no one else can pause or cancel.
+func guarded() {
+	if g := data.Guardian(); g == "" || g == data.Owner() {
+		panic("catalog: promo budgets open once GnoRadio's guardian is a key apart from its owner")
+	}
+}
+
 // acct is an artist's vault account.
 func acct(artistID int) string { return "catalog/" + store.Pad(artistID) }
 
@@ -97,9 +106,11 @@ func lapseDay(end int64) int64 { return (end + claimDays*daySecs) / daySecs }
 // changes it). If the profile changed hands since the last funding, the
 // previous funder gets their whole balance back first, reservations included,
 // and the budget starts a new funding generation. The caller's budget must
-// then hold at least one refund, or no pick could ever use it.
+// then hold at least one refund, or no pick could ever use it. It is refused
+// while the data realm has no guardian apart from its owner (guarded).
 func FundPromo(cur realm) {
 	caller := userCaller(cur)
+	guarded()
 	amt := paid()
 	if amt < minTip || amt > maxTip {
 		panic("catalog: a promo budget takes 0.1 to 1000000 GNOT")

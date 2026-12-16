@@ -15,21 +15,24 @@ export function runtimeEnv(name: string): string | undefined {
   return g.Netlify?.env.get(name) ?? g.process?.env[name];
 }
 
-// import.meta.env exists in the app (Vite inlines it), not on Netlify's runtimes.
+// In the app Vite inlines import.meta.env.VITE_<NAME>, one name at a time; on Netlify's runtimes
+// import.meta.env is undefined and reading a name throws. Read each by its full name, never the
+// object whole or by a computed name: Vite would then inline every VITE_* variable of the build.
 // An empty value (VITE_GNORADIO_NS= in a copied .env file) counts as unset.
 const unset = (v: string | undefined): string | undefined => (v === "" ? undefined : v);
-// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-const NS: string = unset(import.meta.env === undefined ? undefined : import.meta.env.VITE_GNORADIO_NS) ?? unset(runtimeEnv("VITE_GNORADIO_NS")) ?? "gnoradio";
+const env = (name: string, inApp: () => string | undefined): string | undefined => {
+  let v: string | undefined;
+  try { v = inApp(); } catch { /* Netlify: no import.meta.env */ }
+  return unset(v) ?? unset(runtimeEnv(name));
+};
+const NS: string = env("VITE_GNORADIO_NS", () => import.meta.env.VITE_GNORADIO_NS) ?? "gnoradio";
 
 // The release of the rules realms in force. VITE_RULES_VERSION names it (v1 by default) and
 // VITE_RULES_FROM, if set, the unix time it takes over (data.Writers() "at"): before that the
 // previous one is in force, so the site switches on its own at the release's hour (docs/DEPLOY.md).
 // data is permanent: it holds every record and the promo vault, and names the realms in force.
-const env = (name: string): string | undefined =>
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-  unset(import.meta.env === undefined ? undefined : (import.meta.env as Record<string, string | undefined>)[name]) ?? unset(runtimeEnv(name));
-const RELEASE = env("VITE_RULES_VERSION") ?? "v1";
-const FROM = Number(env("VITE_RULES_FROM") ?? 0);
+const RELEASE = env("VITE_RULES_VERSION", () => import.meta.env.VITE_RULES_VERSION) ?? "v1";
+const FROM = Number(env("VITE_RULES_FROM", () => import.meta.env.VITE_RULES_FROM) ?? 0);
 /** rulesVersion is the release in force at unix time now (seconds). */
 export function rulesVersion(now = Date.now() / 1000): string {
   const n = Number(RELEASE.slice(1));

@@ -26,16 +26,21 @@ The data lives in one permanent realm, `data`; the rules realms (`catalog`, `rad
 `tickets`, `home`, release `v1`) write it and can be replaced by a new release without moving
 it ([ARCHITECTURE-v1.md](ARCHITECTURE-v1.md)).
 
-The realms target gno.land v1.5.0, the release running on onyx and mainnet.
+The realms target gno.land v1.8.1, the release running on mainnet. Onyx runs v1.9.0-rc.2: lint
+with it too (it refuses `cur` as an ordinary name, gno #6208).
+
+The scripts and the devnet use the toolchain in `~/.cache/gno-toolchains/mainnet-v1.8.1/`: `gno`,
+`gnokey` and `gnodev` built from the v1.8.1 tag (`deploy.sh` builds a missing gnokey from that
+source, placed next to them as `gnoroot/`). A gnokey older than v1.7.1 cannot sign for mainnet
+any more (non-canonical encoding).
 
 ## Realm tests
 
 Use a toolchain that matches the chain:
 
 ```sh
-export GNOROOT=~/go/pkg/mod/github.com/gnolang/gno@v1.5.0
-export GNOHOME=~/.cache/gno-toolchains/onyx-v1.5.0/gnohome
-G=~/.cache/gno-toolchains/onyx-v1.5.0/gno
+export GNOHOME=~/.cache/gno-toolchains/mainnet-v1.8.1/gnohome
+G=~/.cache/gno-toolchains/mainnet-v1.8.1/gno   # it knows its GNOROOT (the v1.8.1 source)
 $G lint ./gno/... && $G test ./gno/...
 ```
 
@@ -58,7 +63,7 @@ The end-to-end suite runs offline (remote audio and images are stubbed) and fail
 
 ## Local devnet
 
-`gnodev` built from the v1.5.0 tag, on non-default ports:
+`gnodev` built from the v1.8.1 tag, on non-default ports (`tools/dev/start.sh` runs this):
 
 ```sh
 gnodev local -empty-blocks -no-watch \

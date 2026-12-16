@@ -2,7 +2,7 @@
 package rehearsal
 
 // Release rehearsal (ARCHITECTURE-v1 P6), with the filetest's clock standing
-// in for the 72 hours a devnet cannot skip: release 1 holds data, a guardian
+// in for the 12 hours (data.DELAY) a devnet cannot skip: release 1 holds data, a guardian
 // apart from the owner cancels a first release 2, pauses and the owner
 // resumes, a funder withdraws while paused, then release 2 is proposed
 // again, every role says Ready, and the whole set takes over after the
@@ -94,22 +94,31 @@ func main(cur realm) {
 	aid := catalog.RegisterArtist(cross(cur), "Alice", "")
 	id := radio.PublishTrack(cross(cur), "Song", 2, "3:30", "cc by", "none", "", "ipfs://bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi", "", "", "", "", "yes")
 	testing.SetRealm(testing.NewUserRealm(admin))
-	catalog.Verify(cross(cur), aid, true)
+	catalog.Verify(cross(cur), aid, true) // a pending claim: dated 72 hours back, then finalized
+	claim, _ := data.Get("catalog/claims", store.Pad(aid))
+	testing.SetRealm(testing.NewCodeRealm(data.Writer("catalog")))
+	data.Set(cross(cur), "catalog/claims", store.Pad(aid), store.With(claim, 2, "0"))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	catalog.FinalizeClaim(cross(cur), aid)
+	// No promo budget while the owner is also the guardian; the guardian
+	// role goes to a separate key, in two steps, then budgets open.
 	testing.IssueCoins(chain.PackageAddress("gno.land/r/gnoradio/catalog/v1"), ugnot(1_000_000))
 	testing.SetOriginSend(ugnot(1_000_000))
 	testing.SetRealm(testing.NewUserRealm(alice))
-	catalog.FundPromo(cross(cur))
+	fails("guardian is a key apart", func() { catalog.FundPromo(cross(cur)) })
 	testing.SetOriginSend(nil)
-	tickets.CreateEvent(cross(cur), "Show", "Venue", "", "2030-01-01 20:00", "0", 10)
-	testing.SetRealm(testing.NewUserRealm(bob))
-	catalog.Like(cross(cur), id)
-
-	// The owner's guardian role goes to a separate key, in two steps.
 	testing.SetRealm(testing.NewUserRealm(owner))
 	data.GuardianOffer(cross(cur), guard)
 	testing.SetRealm(testing.NewUserRealm(guard))
 	data.GuardianAccept(cross(cur))
 	check(data.Guardian() == guard, "guardian moved")
+	testing.SetOriginSend(ugnot(1_000_000))
+	testing.SetRealm(testing.NewUserRealm(alice))
+	catalog.FundPromo(cross(cur))
+	testing.SetOriginSend(nil)
+	tickets.CreateEvent(cross(cur), "Show", "Venue", "", "2010-01-01 20:00", "0", 10)
+	testing.SetRealm(testing.NewUserRealm(bob))
+	catalog.Like(cross(cur), id)
 
 	// A first release 2: proposed, Ready, then cancelled by the guardian.
 	propose(cur)
@@ -162,7 +171,7 @@ func main(cur realm) {
 	fails("only "+v2("catalog")+" writes catalog", func() { catalog.Unlike(cross(cur), id) })
 	testing.SetRealm(testing.NewUserRealm(alice))
 	fails("only "+v2("tickets")+" writes tickets", func() {
-		tickets.CreateEvent(cross(cur), "Show 2", "Venue", "", "2030-02-01 20:00", "0", 10)
+		tickets.CreateEvent(cross(cur), "Show 2", "Venue", "", "2010-02-01 20:00", "0", 10)
 	})
 	check(strings.Contains(catalog.TrackJSON(id), `"likes":1`), "the like is kept")
 	check(strings.Contains(catalog.Info(), `"current":"`+v2("catalog")+`"`), "catalog names its successor")

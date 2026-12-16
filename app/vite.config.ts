@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createServer, loadEnv, type Plugin } from "vite";
 import { sitemap } from "./src/lib/seo";
+import { concertsOn, isNetwork } from "./src/lib/network";
 import react from "@vitejs/plugin-react";
 
 // In dev, /api/<name> runs the Netlify function netlify/functions/<name>.mts
@@ -44,13 +45,20 @@ process.env.VITE_SITE_URL ??= "";
 const SITE = process.env.VITE_SITE_URL;
 const SECTIONS = ["", "features", "live", "stations", "library", "community", "concerts", "contribute", "about", "legal"];
 
-/** seoFiles writes robots.txt, sitemap.xml and the static copy of /features (src/lib/prerender.ts) next to the build. */
+/**
+ * seoFiles writes robots.txt, sitemap.xml and the static copy of /features (src/lib/prerender.ts) next to the build.
+ * It also refuses a production build without VITE_NETWORK (dev, onyx or mainnet): gno.ts would make it onyx, silently.
+ */
 function seoFiles(): Plugin {
-  let outDir = "dist";
+  let outDir = "dist", network = "";
   return {
     name: "gnoradio-seo",
     apply: "build",
-    configResolved(c) { outDir = resolve(c.root, c.build.outDir); },
+    configResolved(c) {
+      outDir = resolve(c.root, c.build.outDir);
+      network = String(c.env.VITE_NETWORK ?? "");
+      if (c.isProduction && !isNetwork(network)) throw new Error(`VITE_NETWORK must be dev, onyx or mainnet for a production build, not ${JSON.stringify(network)}`);
+    },
     // The page's copy imports the app's modules (import.meta.env and all): Vite loads them as it would for SSR.
     async closeBundle() {
       const server = await createServer({ configFile: false, appType: "custom", logLevel: "error", server: { middlewareMode: true, hmr: false } });
@@ -66,7 +74,8 @@ function seoFiles(): Plugin {
       const robots = `User-agent: *\nAllow: /\nDisallow: /api/\n${SITE ? `Sitemap: ${SITE}/sitemap.xml\n` : ""}`;
       this.emitFile({ type: "asset", fileName: "robots.txt", source: robots });
       if (!SITE) return;
-      this.emitFile({ type: "asset", fileName: "sitemap.xml", source: sitemap(SITE, SECTIONS) });
+      // Concerts are off on mainnet (src/lib/network.ts): no /concerts to list.
+      this.emitFile({ type: "asset", fileName: "sitemap.xml", source: sitemap(SITE, SECTIONS.filter((s) => s !== "concerts" || concertsOn(network))) });
     },
   };
 }

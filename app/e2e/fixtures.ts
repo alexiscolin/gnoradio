@@ -67,7 +67,7 @@ const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQ
 /**
  * offline keeps the suite off the internet: remote audio becomes a silent WAV (Range
  * honoured, so seeking works), remote images a pixel, any other remote call a 404,
- * /api/meta?bucket=N an empty answer.
+ * /api/meta?bucket=N the bucket's pointers, Jamendo ones with a stream.
  */
 async function offline(page: Page) {
   await page.route((u) => u.origin !== ORIGIN, async (route) => {
@@ -88,9 +88,20 @@ async function offline(page: Page) {
       body: WAV.subarray(from, to + 1),
     });
   });
-  // Audius and Jamendo pointers: no platform answer, so they keep their placeholder names.
-  await page.route("**/api/meta?bucket=*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+  // Audius and Jamendo pointers: answered as /api/meta does, nameless (they keep their placeholder names), a Jamendo
+  // one with a stream URL the route above serves as audio, so a pointer on air plays.
+  await page.route("**/api/meta?bucket=*", async (route) => {
+    pointers ??= rpc.tracks((t) => /^(audius|jamendo):/.test(t.audio)).then((ts) => ts.map((t) => [t.id, t.audio] as const));
+    const bucket = Number(new URL(route.request().url()).searchParams.get("bucket"));
+    const body = Object.fromEntries((await pointers).filter(([id]) => Math.floor(id / 100) === bucket).map(([, audio]) => [audio, {
+      title: "", artist: "", artistId: "", artwork: "", permalink: "", streamable: true,
+      ...(audio.startsWith("jamendo:") ? { stream: `https://prod-1.storage.jamendo.com/?trackid=${audio.slice(8)}&format=mp31` } : {}),
+    }]));
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }).catch(() => undefined); // the page may be gone
+  });
 }
+/** The devnet's pointers (track id, audio), read once per worker for the /api/meta stand-in. */
+let pointers: Promise<(readonly [number, string])[]> | undefined;
 
 // ---- Fixtures ----
 

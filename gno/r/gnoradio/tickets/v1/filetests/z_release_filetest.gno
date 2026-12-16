@@ -35,7 +35,7 @@ func main(cur realm) {
 	admin, alice := tickets.Admin(), testutils.TestAddress("alice")
 	testing.SetRealm(testing.NewUserRealm(alice))
 	catalog.RegisterArtist(cross(cur), "Alice", "")
-	id := tickets.CreateEvent(cross(cur), "Release Night", "Somewhere", "", "2027-03-01 20:00", "0", 10)
+	id := tickets.CreateEvent(cross(cur), "Release Night", "Somewhere", "", "2010-03-01 20:00", "0", 10)
 
 	fails("only a proposed realm", func() { tickets.Ready(cross(cur)) })
 	testing.SetRealm(testing.NewUserRealm(data.Owner()))
@@ -47,7 +47,7 @@ func main(cur realm) {
 	check(strings.Contains(tickets.Render(""), "retired"), "Render says retired")
 	testing.SetRealm(testing.NewUserRealm(alice))
 	fails("only "+v2+" writes tickets", func() {
-		tickets.CreateEvent(cross(cur), "After", "Somewhere", "", "2027-03-02 20:00", "0", 10)
+		tickets.CreateEvent(cross(cur), "After", "Somewhere", "", "2010-03-02 20:00", "0", 10)
 	})
 	fails("only "+v2+" writes tickets", func() { tickets.CancelEvent(cross(cur), id) })
 	e, ok := tickets.EventInfo(id)

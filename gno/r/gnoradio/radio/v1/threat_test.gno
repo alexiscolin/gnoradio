@@ -128,14 +128,14 @@ func TestAdminTwoStep(cur realm, t *testing.T) {
 // A paused radio writes nothing and moves no coin through the catalog;
 // reads go on.
 func TestPausedRadio(cur realm, t *testing.T) {
-	a, _ := onAirSetup(cur, "Paused Radio", true)
+	a, b := onAirSetup(cur, "Paused Radio", true)
 	owner := chain.PackageAddress("gno.land/r/gnoradio/data/dev")
 	testing.SetRealm(testing.NewUserRealm(owner))
 	data.Pause(cross(cur), "radio", true)
 	uassert.AbortsContains(t, cur, "paused", func() { tipOnAir(cur, dave, 5, a, "", ugnot) })
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewUserRealm(dave))
-	uassert.AbortsContains(t, cur, "radio is paused", func() { Queue(cross(cur), NewStation, a) })
+	uassert.AbortsContains(t, cur, "radio is paused", func() { Queue(cross(cur), NewStation, b) }) // New plays a now
 	id, _, _ := NowPlaying(5)
 	uassert.Equal(t, a, id)
 	uassert.True(t, strings.Contains(ScheduleJSON(5, 600), `"track":`+text.Itoa(a)))

@@ -10,6 +10,7 @@ import (
 
 	"gno.land/p/gnoradio/text/v0"
 	"gno.land/r/gnoradio/catalog/v1"
+	"gno.land/r/gnoradio/data"
 	"gno.land/r/gnoradio/radio/v1"
 	"gno.land/r/gnoradio/tickets/v1"
 )
@@ -37,17 +38,22 @@ func TestFeaturesFollowTreasuryAndFee(cur realm, t *testing.T) {
 	}
 
 	check(false)
+	// No escrow: the terms of a cancellation are on the page before purchase.
+	uassert.True(t, strings.Contains(Render("event/"+text.Itoa(ev)), "only the artist can refund you"))
 
-	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
-	catalog.SetTreasury(cross(cur), testutils.TestAddress("launch_treasury"))
-	testing.SetRealm(testing.NewUserRealm(tickets.Admin()))
-	tickets.SetServiceFee(cross(cur), 500_000)
+	setNow(cur, "catalog/config", "treasury", testutils.TestAddress("launch_treasury").String())
+	setNow(cur, "tickets/config", "fee", "500000")
 	check(true)
 
 	// A stored fee with no treasury is not charged nor announced.
-	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
-	catalog.SetTreasury(cross(cur), "")
+	setNow(cur, "catalog/config", "treasury", "")
 	check(false)
-	testing.SetRealm(testing.NewUserRealm(tickets.Admin()))
-	tickets.SetServiceFee(cross(cur), 0)
+	setNow(cur, "tickets/config", "fee", "0")
+}
+
+// setNow puts a setting in force at once, as catalog.SetTreasury and
+// tickets.SetServiceFee do 72 h later.
+func setNow(cur realm, c, k, v string) {
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gnoradio/" + strings.Split(c, "/")[0] + "/v1"))
+	data.Set(cross(cur), c, k, v)
 }

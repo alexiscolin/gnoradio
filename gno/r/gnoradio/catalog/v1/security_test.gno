@@ -93,10 +93,10 @@ func TestTreasuryNotARealm(cur realm, t *testing.T) {
 		"gno.land/r/gnoradio/home/v1", "gno.land/r/gnoradio/data", "gno.land/r/gnoradio/tickets/nft"} {
 		uassert.AbortsContains(t, cur, "cannot be a GnoRadio realm", func() { SetTreasury(cross(cur), chain.PackageAddress(p)) })
 	}
-	old := Treasury()
 	SetTreasury(cross(cur), dave)
-	uassert.Equal(t, dave, Treasury())
-	SetTreasury(cross(cur), old)
+	next, _ := TreasuryNext()
+	uassert.Equal(t, dave, next)
+	CancelTreasury(cross(cur))
 }
 
 // Names, titles and bios refuse slurs but not strong words (real works).

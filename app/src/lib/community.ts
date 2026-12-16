@@ -39,6 +39,15 @@ export const loadTicket = async (id: number): Promise<OwnedTicket | null> => {
   return m ? { id: Number(m[1]), event: Number(m[2]), serial: Number(m[3]), attended: m[4] === "true" } : null;
 };
 
+/** loadFeeNext reads the service fee the admin set that is not in force yet (tickets.FeesJSON): it takes over at `at` (unix s); null when none. */
+export const loadFeeNext = (): Promise<{ ugnot: number; at: number } | null> =>
+  qjson(REALMS.tickets, "FeesJSON()", obj({ serviceFeeNext: num, serviceFeeAt: num }))
+    .then((f) => (f.serviceFeeAt > 0 ? { ugnot: f.serviceFeeNext, at: f.serviceFeeAt } : null), () => null);
+
+/** loadDoorStaff reads the wallets a concert's artist named to check tickets in besides themselves (tickets.DoorStaff). */
+export const loadDoorStaff = async (event: number): Promise<readonly string[]> =>
+  (await qeval(REALMS.tickets, `DoorStaff(${String(event)})`)).match(/g1[a-z0-9]{38}/g) ?? [];
+
 /** loadTicketOwner reads who holds a ticket now ("" if none). */
 export const loadTicketOwner = async (ticket: number): Promise<string> =>
   /g1[a-z0-9]{38}/.exec(await qeval(REALMS.tickets, `TicketOwner(${String(ticket)})`))?.[0] ?? "";

@@ -4,6 +4,7 @@
 package home
 
 import (
+	"chain"
 	"chain/runtime"
 	"chain/runtime/unsafe"
 	"strconv"
@@ -94,17 +95,43 @@ func banner() string {
 				" for now. Pages stay readable, and promo budgets can still be withdrawn.\n\n"
 		}
 	}
-	if at := releaseAt(data.Writers()); at > 0 {
-		return "> [!NOTE] A new release takes over on " + date(at) + "\n> Its code is public until then: [see what changes](" +
+	js, out := data.Writers(), ""
+	if at := jsonInt(js, "at"); at > 0 {
+		out = "> [!NOTE] A new release takes over on " + date(at) + "\n> Its code is public until then: [see what changes](" +
 			strings.TrimPrefix(dataPath, runtime.ChainDomain()) + "$source&file=data.gno), `Writers()`.\n\n"
 	}
-	return ""
+	if to := jsonStr(js, "pendingOwner"); to == chain.PackageAddress(dataPath).String() {
+		out += "> [!WARNING] GnoRadio's owner may renounce on " + date(jsonInt(js, "ownerAt")) +
+			"\n> Releases and pauses would then end for good; the guardian can veto it until then (`data.Writers()`).\n\n"
+	} else if to != "" {
+		veto := "the guardian can veto it until it does"
+		if strings.Contains(js, `"ownerEndorsed":true`) {
+			veto = "the guardian endorsed it: only the guardian can still veto it"
+		}
+		out += "> [!WARNING] GnoRadio's owner may change on " + date(jsonInt(js, "ownerAt")) + "\n> " + to +
+			" can take the owner role from then; " + veto + " (`data.Writers()`).\n\n"
+	}
+	if to := jsonStr(js, "nextGuardian"); to != "" {
+		veto := "the guardian can veto it"
+		if !strings.Contains(js, `"guardianVetoable":true`) {
+			veto = "it cannot be vetoed"
+		}
+		out += "> [!WARNING] GnoRadio's guardian changes on " + date(jsonInt(js, "guardianAt")) + "\n> The owner named " + to +
+			"; " + veto + " (`data.Writers()`).\n\n"
+	}
+	if url, at := AppURLNext(); at > 0 {
+		if url == "" {
+			url = "none"
+		}
+		out += "> [!NOTE] The app link changes on " + date(at) + "\n> to " + url + " (`AppURLNext()`).\n\n"
+	}
+	return out
 }
 
-// releaseAt reads "at" of data.Writers(): when a ready release takes over, 0
-// when none is on its way.
-func releaseAt(js string) int64 {
-	_, v, ok := strings.Cut(js, `"at":`)
+// jsonInt and jsonStr read a top-level number or string of data.Writers()
+// (the first match, so a key that no other key ends with).
+func jsonInt(js, key string) int64 {
+	_, v, ok := strings.Cut(js, `"`+key+`":`)
 	if !ok {
 		return 0
 	}
@@ -113,6 +140,12 @@ func releaseAt(js string) int64 {
 	}
 	n, _ := strconv.ParseInt(v, 10, 64)
 	return n
+}
+
+func jsonStr(js, key string) string {
+	_, v, _ := strings.Cut(js, `"`+key+`":"`)
+	v, _, _ = strings.Cut(v, `"`)
+	return v
 }
 
 func route(p string, pg, genre int) string {
@@ -981,6 +1014,10 @@ func renderEvent(e tickets.Event) string {
 		b.WriteString("**[" + label + "](" + link.URL() + ")** · " + limit + "\n\n")
 		b.WriteString("Your ticket is an NFT drawn on-chain, in your name. 100% of the ticket price goes to the artist. " +
 			"You can gift it; there is no resale market. At the door the artist checks it in and it becomes an \"I was there\" keepsake.\n")
+		if e.Price > 0 {
+			b.WriteString("\n> [!NOTE] Refunds\n> The price is paid to the artist at once; GnoRadio holds nothing and cannot refund it. " +
+				"If the concert is cancelled, only the artist can refund you: buy only from an artist you trust.\n")
+		}
 	}
 	b.WriteString("\n[← All concerts](" + page("concerts") + ")\n")
 	return b.String()
@@ -1226,7 +1263,7 @@ func renderModeration(pg int) string {
 	b.WriteString("Moderator: " + role(catalog.Admin(), "GnoRadio (moderator)") + ". Reports are public; decisions are visible transactions.\n\n" + noticeBlock())
 	if catalog.ReportCount() == 0 {
 		b.WriteString("> [!SUCCESS] No open report\n> Use the Report link on any track, artist, album or playlist.\n")
-		return b.String()
+		return b.String() + pendingClaims()
 	}
 	b.WriteString("| # | Date | Target | Reason | By |\n|---|---|---|---|---|\n")
 	for _, id := range catalog.ReportPage((pg-1)*pageSize, pageSize) {
@@ -1249,7 +1286,12 @@ func renderModeration(pg int) string {
 // pendingClaims lists the verifications on their way: each stays public 72
 // hours, so anyone can spot an impersonation and report it first.
 func pendingClaims() string {
-	cs, _ := catalog.PendingClaims(0, 100)
+	// Every page: claims voided by a robot key change may sit before a live one.
+	cs, total := catalog.PendingClaims(0, 100)
+	for off := 100; off < total; off += 100 {
+		more, _ := catalog.PendingClaims(off, 100)
+		cs = append(cs, more...)
+	}
 	if len(cs) == 0 {
 		return ""
 	}
@@ -1258,7 +1300,11 @@ func pendingClaims() string {
 		"| Artist | Wallet | Proof found on | Ready |\n|---|---|---|---|\n")
 	for _, c := range cs {
 		if s := artistRef(c.Artist); s != "" {
-			b.WriteString("| " + s + " | " + who(c.To) + " | " + md(proofHostOf(c.Proof)) + " | " + date(c.ReadyAt) + " |\n")
+			found := md(proofHostOf(c.Proof))
+			if c.Proof == "" {
+				found = "checked by the moderator" // AssignArtist or Verify
+			}
+			b.WriteString("| " + s + " | " + who(c.To) + " | " + found + " | " + date(c.ReadyAt) + " |\n")
 		}
 	}
 	return b.String()
@@ -1288,11 +1334,11 @@ func renderRemoved(note string) string {
 
 // ---- helpers ----
 
-// header is the page title and the nav; cur is the nav entry to mark ("-": none).
-func header(title, cur string) string { return "# " + title + "\n\n" + nav(cur) }
+// header is the page title and the nav; sel is the nav entry to mark ("-": none).
+func header(title, sel string) string { return "# " + title + "\n\n" + nav(sel) }
 
 // nav links the main pages; the current one is bold and unlinked.
-func nav(cur string) string {
+func nav(sel string) string {
 	items := [7][2]string{{"", "Radio"}, {"stations", "Stations"}, {"catalog", "Catalog"}, {"concerts", "Concerts"},
 		{"charts", "Charts"}, {"join", "For artists"}, {"about", "About"}}
 	var b strings.Builder
@@ -1300,7 +1346,7 @@ func nav(cur string) string {
 		if i > 0 {
 			b.WriteString(" · ")
 		}
-		if it[0] == cur {
+		if it[0] == sel {
 			b.WriteString("**" + it[1] + "**")
 		} else {
 			b.WriteString("[" + it[1] + "](" + page(it[0]) + ")")

@@ -2,14 +2,17 @@ package radio
 
 // Main's flow is a pure function of the clock and the stations: between
 // listeners' picks, each UTC hour Main simulcasts one genre station, playing
-// what it plays (its own picks included) until the next hour. The hour's genre follows an energy line around the
-// target of the time of day (UTC dayparts: calm at night, peak in the
-// evening): one step below the target in a 3-hour block's first hour, the
-// target in its second, one step above in its third, or the nearest genre
-// with a live track. Reads compute it and nothing is written, so it never
-// runs dry and costs GnoRadio nothing: no Sync, robot or keeper.
+// what it plays (its own picks included) for the hour, from the end of the
+// song that station has on air at the hour (station.gno relayUntil). The hour's
+// genre follows an energy curve over the day: from Ambient at 02:00 it rises
+// one genre an hour through all twenty, to Metal & Punk at 21:00, then falls
+// back through House, Electronica, Lo-fi and Jazz overnight, so every genre
+// airs on Main each day. A genre with no live track gives way to the nearest
+// one on the energy line that has one. Reads compute it and nothing is
+// written, so it never runs dry and costs GnoRadio nothing: no Sync, robot or
+// keeper.
 
-// energy orders every genre from calm to intense; Main falls back on it.
+// energy orders every genre from calm to intense.
 var energy = [NumGenres]int{
 	3,  // Ambient
 	16, // Cinematic & Classical
@@ -33,56 +36,23 @@ var energy = [NumGenres]int{
 	12, // Metal & Punk
 }
 
-// mainFlow is what Main relays by default, from calm to intense: the
-// mainstream genres. The niche ones (Ambient, Cinematic, Synthwave, Techno,
-// Dubstep, Drum & Bass, Metal, World) keep their own stations; Main reaches
-// for them only when none of these has a live track.
-var mainFlow = []int{
-	8,  // Lo-fi Beats
-	14, // Jazz & Blues
-	15, // Folk & Acoustic
-	10, // R&B & Soul
-	19, // Reggae & Dub
-	13, // Pop
-	18, // Latin
-	11, // Rock & Indie
-	9,  // Hip-hop & Rap
-	20, // Funk & Disco
-	1,  // Electronica
-	5,  // House
-}
+// dayFlow is the position on the energy line Main targets in each UTC hour.
+var dayFlow = [24]int{4, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 15, 14}
 
-// dayparts is the target index in mainFlow for each 3-hour block of the UTC
-// day: Jazz, Lo-fi, Folk, R&B, Pop, Rock, Funk & Disco, then House late at night.
-var dayparts = [8]int{1, 0, 2, 3, 5, 7, 9, 11}
-
-// hourGenre is the genre Main relays at ts: the daypart's target, one step
-// below it in the block's first hour, above it in the last, or the nearest
-// mainstream genre with a live track, else any genre with one (0: none).
+// hourGenre is the genre Main relays at ts: the hour's genre on the energy
+// line, or the nearest one with a live track, the calmer one first on a tie
+// (0: none).
 func hourGenre(t *tx, ts int64) int {
-	h := ts / 3600
-	if g := nearestLive(t, mainFlow, dayparts[h%24/3]+int(h%3)-1); g > 0 {
-		return g
-	}
-	return nearestLive(t, energy[:], 0)
-}
-
-// nearestLive is the genre of order nearest to index i with a live track, the
-// calmer one first on a tie (0: none).
-func nearestLive(t *tx, order []int, i int) int {
-	if i < 0 {
-		i = 0
-	} else if i >= len(order) {
-		i = len(order) - 1
-	}
-	for k := 0; k < 2*len(order); k++ {
-		if j := i + (k+1)/2*(1-2*(k%2)); j >= 0 && j < len(order) && t.hasLive(order[j]) {
-			return order[j]
+	i := dayFlow[ts/3600%24]
+	for k := 0; k < 2*NumGenres; k++ {
+		if j := i + (k+1)/2*(1-2*(k%2)); j >= 0 && j < NumGenres && t.hasLive(energy[j]) {
+			return energy[j]
 		}
 	}
 	return 0
 }
 
-// HourGenre is the genre Main relays at unix time at (0: none), for pages
-// that explain it.
+// HourGenre is the genre of the hour at unix time at (0: none), for pages
+// that explain it. Main joins it when the song its station has on air at the
+// hour ends.
 func HourGenre(at int64) int { return hourGenre(rd(), at) }

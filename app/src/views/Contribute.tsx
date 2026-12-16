@@ -8,6 +8,7 @@ import { txURL } from "../lib/links";
 import { ARTIST_NEEDS, IMPORTED, REPORTS } from "../lib/features";
 import { track } from "../lib/analytics";
 import { CHECK_IN } from "../lib/concerts";
+import { CONCERTS } from "../lib/gno";
 import { CONTACT } from "../lib/legal";
 import { clock, errorMessage, plural } from "../lib/format";
 import { SearchPick } from "../components/SearchPick";
@@ -363,10 +364,10 @@ function ArtistTx() {
   return (
     <>
       <p className="more-links">
-        <a href={txURL("tickets", "CreateEvent")} target="_blank" rel="noreferrer">Announce a concert (form on gno.land) <Icon name="external" size={12} /></a>
+        {CONCERTS && <a href={txURL("tickets", "CreateEvent")} target="_blank" rel="noreferrer">Announce a concert (form on gno.land) <Icon name="external" size={12} /></a>}
         <a href={txURL("catalog", "CreateAlbum")} target="_blank" rel="noreferrer">Make an album (form on gno.land) <Icon name="external" size={12} /></a>
       </p>
-      <p className="muted small">Edit or hide a track: open its page and press Edit or Hide track. {CHECK_IN} Cancel a concert from its ticket in Concerts or in Me.</p>
+      <p className="muted small">Edit or hide a track: open its page and press Edit or Hide track.{CONCERTS && ` ${CHECK_IN} Cancel a concert from its ticket in Concerts or in Me.`}</p>
     </>
   );
 }

@@ -38,7 +38,7 @@ export function useMediaMeta(cat: Catalog | null, view: View, player: Player): v
     });
   }, [t, live, stationName, art]);
 
-  const { toggle, next, prev, audio, goLive, station } = player;
+  const { toggle, next, prev, audio, goLive, station, playing } = player;
   // On the radio, next/previous zap between stations (those with tracks), like a tuner.
   const ids = cat?.stations.filter((s) => s.tracks > 0).map((s) => s.id).join(",") ?? "";
   useEffect(() => {
@@ -51,9 +51,10 @@ export function useMediaMeta(cat: Catalog | null, view: View, player: Player): v
         // Unsupported action on this browser.
       }
     };
-    // play/pause from the OS are explicit: a "pause" while paused must not start playback.
-    set("play", () => { if (audio.paused) toggle(); });
-    set("pause", () => { if (!audio.paused) audio.pause(); });
+    // play/pause from the OS are explicit: a "pause" while paused must not start playback. Between two
+    // entries the element is paused but the radio is on (playing): "pause" stops it, "play" leaves it be.
+    set("play", () => { if (audio.paused && !playing) toggle(); });
+    set("pause", () => { if (!audio.paused || playing) toggle(); });
     // A live station follows the chain's schedule: the keys change station instead.
     const list = ids ? ids.split(",").map(Number) : [];
     const zap = (d: number) => () => {
@@ -66,7 +67,7 @@ export function useMediaMeta(cat: Catalog | null, view: View, player: Player): v
     return () => {
       for (const a of ["play", "pause", "nexttrack", "previoustrack"] as const) set(a, null);
     };
-  }, [toggle, next, prev, live, audio, goLive, station, ids]);
+  }, [toggle, next, prev, live, audio, goLive, station, ids, playing]);
 
   useEffect(() => {
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = player.playing ? "playing" : "paused";

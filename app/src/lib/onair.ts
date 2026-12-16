@@ -1,7 +1,7 @@
 // On-air info: what the player says about the moment, one quiet line at a time.
 import type { ScheduleEntry, Track } from "./types";
 
-/** The 3-hour UTC blocks of the main station's flow (radio/v1 flow.gno dayparts). */
+/** The 3-hour UTC blocks of the day that name a Main set (its genre is per hour: radio/v1 flow.gno dayFlow). */
 const DAYPARTS = ["Night", "Early morning", "Morning", "Midday", "Afternoon", "Drive time", "Evening", "Late night"] as const;
 
 /** daypart names the UTC 3-hour block of a chain timestamp (seconds). */

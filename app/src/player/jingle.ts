@@ -1,6 +1,7 @@
 // Station jingles (archive.org item gnoradio-jingles, CC BY 4.0, see NOTICE): served by
-// archive.org, not by the site, to keep Netlify's bandwidth for the app itself. Played on
-// tuning into a live station only, never in the library or when the app opens.
+// archive.org, not by the site, to keep Netlify's bandwidth for the app itself. Played on the
+// radio only (tuning in, the top of the hour, the gap a file shorter than its slot leaves),
+// never in the library or when the app opens.
 const JINGLES = "https://archive.org/download/gnoradio-jingles";
 
 // Main's jingle follows the music on air: the variant closest to the genre playing

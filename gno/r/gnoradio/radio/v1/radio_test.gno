@@ -25,6 +25,18 @@ var (
 
 const cid = "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi"
 
+// verify has the catalog admin verify an artist: Verify, then FinalizeClaim
+// with the claim dated 72 hours back (catalog/v1 tests the wait).
+func verify(cur realm, aid int) {
+	testing.SetRealm(testing.NewUserRealm(boss))
+	catalog.Verify(cross(cur), aid, true)
+	rec, _ := data.Get("catalog/claims", store.Pad(aid))
+	testing.SetRealm(testing.NewCodeRealm(data.Writer("catalog")))
+	data.Set(cross(cur), "catalog/claims", store.Pad(aid), store.With(rec, 2, "0"))
+	testing.SetRealm(testing.NewUserRealm(boss))
+	catalog.FinalizeClaim(cross(cur), aid)
+}
+
 // reset gives the radio fresh stations. The data realm keeps what every test
 // wrote (gno test runs a package's tests on one store), so reset wipes the
 // radio's collections, as the radio realm (the only writer allowed), and
@@ -260,6 +272,7 @@ func TestHiddenQueuedSlotIsDropped(cur realm, t *testing.T) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(alice))
 	a := publish(cur, "Drop A", 4, "1:00")
+	publish(cur, "Drop next", 4, "1:00") // plays after A: a pick of it is refused
 	b := publish(cur, "Drop B", 4, "1:00")
 	Sync(cross(cur), 50)
 	testing.SetRealm(testing.NewUserRealm(carol))
@@ -282,6 +295,8 @@ func TestGuards(cur realm, t *testing.T) {
 	// A paused radio (the data realm's emergency brake) writes nothing.
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("pausedartist")))
 	catalog.RegisterArtist(cross(cur), "Paused Artist", "")
+	publish(cur, "On air", 4, "3:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 4, "3:00") // and this one next: a pick of it is refused too
 	a := publish(cur, "Paused A", 4, "1:00")
 	testing.SetRealm(testing.NewUserRealm(chain.PackageAddress("gno.land/r/gnoradio/data/dev")))
 	data.Pause(cross(cur), "radio", true)
@@ -313,7 +328,9 @@ func bigStation(cur realm, n int) {
 func scaleOps(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(alice))
 	tr := publish(cur, "Scale", 1, "3:00")
-	edit(cur, func(t *tx) { t.setFlowAt(fSynced, 4, tr-1) }) // only this track gets synced
+	other := publish(cur, "Scale B", 1, "3:00")
+	third := publish(cur, "Scale C", 1, "3:00")
+	edit(cur, func(t *tx) { t.setFlowAt(fSynced, 4, tr-1) }) // only these tracks get synced
 	testing.SetRealm(testing.NewUserRealm(carol))
 	Sync(cross(cur), 5)
 	testing.SkipHeights(1000)
@@ -321,8 +338,36 @@ func scaleOps(cur realm, t *testing.T) {
 		NowPlaying(MainStation)
 	}
 	_ = ScheduleJSON(MainStation, 3600)
+	if !pickable(1, tr) { // a pick of the track on air or of the next one is refused
+		tr = other
+		if !pickable(1, tr) {
+			tr = third
+		}
+	}
 	testing.SetRealm(testing.NewUserRealm(bob))
 	Queue(cross(cur), 1, tr) // Main relays it: a pick there would restart it
 }
 
 func TestScaleOps1k(cur realm, t *testing.T) { bigStation(cur, 1000); scaleOps(cur, t) }
+
+// untilPickable moves the clock a minute at a time until a pick of track
+// for now is neither the track the station plays nor the one it plays right
+// after the pick (both refused: they would play twice in a row).
+func untilPickable(stationID, track int) {
+	for i := 0; i < 120 && !pickable(stationID, track); i++ {
+		testing.SkipHeights(12)
+	}
+}
+
+// pickable is whether a pick of track for now is neither refusal.
+func pickable(stationID, track int) bool {
+	_, _, dur, _ := catalog.TrackBrief(track)
+	st := sta(stationID)
+	on, _, _ := st.onAir(now())
+	next := st.place(now(), dur, 0)
+	if stationID == MainStation {
+		next += dur
+	}
+	after, _, _, _ := st.between(next)
+	return on != track && after != track
+}

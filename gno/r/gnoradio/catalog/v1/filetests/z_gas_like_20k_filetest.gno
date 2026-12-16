@@ -70,7 +70,11 @@ func init(cur realm) {
 			ids[i] = (a-1)*perArtist + i + 1
 		}
 		add("catalog/alists", store.Pad(a), store.Rec(store.Pack(ids), ""))
-		return store.With(store.With(store.With(ar, 1, owner(a).String()), 2, "1"), 6, "Seed Artist "+strconv.Itoa(a))
+		v := "1"
+		if a == 2 { // owned, not verified yet (z_gas_verify)
+			v = ""
+		}
+		return store.With(store.With(store.With(ar, 1, owner(a).String()), 2, v), 6, "Seed Artist "+strconv.Itoa(a))
 	})
 	genre := func(id int) int { return 1 + (id-1)%20 }
 	chunks("catalog/tracks", nTracks, func(id int) string {
@@ -116,7 +120,7 @@ func main(cur realm) {
 }
 
 // Gas:
-// 7383172124
+// 7268498376
 
 // Storage:
 // gno.land/r/gnoradio/catalog/v1: 0

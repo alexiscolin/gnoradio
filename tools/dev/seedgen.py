@@ -38,6 +38,7 @@ def main(paths):
                 index[a["key"]] = "@%d" % len(artists)
                 artists.append("\t".join((a["kind"], a["name"], a["source_url"])))
         tracks += b["tracks"]
+    tracks = imp.interleave(tracks)  # the launch import's order, so the stations play as on chain
     batches = [imp.batch_arg(tracks[i:i + imp.BATCH], index) for i in range(0, len(tracks), imp.BATCH)]
     out = os.path.join(ROOT, "gno", "r", "gnoradio", "devseed", "v0")
     os.makedirs(out, exist_ok=True)

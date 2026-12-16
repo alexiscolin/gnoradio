@@ -3,7 +3,9 @@ package home
 import (
 	"chain"
 	"chain/runtime/unsafe"
+	"strconv"
 	"strings"
+	"time"
 
 	"gno.land/r/gnoradio/catalog/v1"
 	"gno.land/r/gnoradio/data"
@@ -18,6 +20,7 @@ const (
 	cConfig    = "home/config"
 	maxAppURL  = 100
 	maxContact = 120
+	appDelay   = 72 * 3600 // an app URL change is public this long (catalog's claim delay)
 )
 
 // init makes home/config while this realm is the home writer (release 1 at
@@ -49,14 +52,57 @@ func onlyCatalogAdmin(cur realm) {
 }
 
 // SetAppURL sets the app link shown on every page: an https URL of at most
-// 100 characters from [A-Za-z0-9-._~/:%], or "" to remove it. Catalog admin only.
+// 100 characters from [A-Za-z0-9-._~/:%], or "" to remove it. The change is
+// public for appDelay (a banner shows it), then takes over by itself;
+// another SetAppURL replaces it and restarts the clock, CancelAppURL drops
+// it. Catalog admin only.
 func SetAppURL(cur realm, url string) {
 	onlyCatalogAdmin(cur)
 	if url != "" && !validAppURL(url) {
 		panic("home: app URL must be https://, at most 100 characters of A-Z a-z 0-9 - . _ ~ / : %")
 	}
-	data.Set(cross(cur), cConfig, "app", url)
-	chain.Emit("AppURLSet", "url", url)
+	in, _, _ := pendingApp()
+	at := strconv.FormatInt(time.Now().Unix()+appDelay, 10)
+	data.Set(cross(cur), cConfig, "app", in+" "+url+" "+at)
+	chain.Emit("AppURLChanging", "url", url, "at", at)
+}
+
+// CancelAppURL drops an app URL change not yet in force. The catalog admin
+// or the data realm's guardian.
+func CancelAppURL(cur realm) {
+	if g := data.Guardian(); g == "" || cur.Previous().Address() != g {
+		onlyCatalogAdmin(cur)
+	}
+	noPayment()
+	in, next, at := pendingApp()
+	if at == 0 {
+		panic("home: no app URL change pending")
+	}
+	data.Set(cross(cur), cConfig, "app", in)
+	chain.Emit("AppURLChangeCancelled", "url", next)
+}
+
+// pendingApp reads the app setting: "<in force>" or "<in force> <next>
+// <at>", next taking over at at by itself (a URL holds no space). It returns
+// the URL in force now and the change on its way ("", 0 if none).
+func pendingApp() (in, next string, at int64) {
+	v, _ := data.Get(cConfig, "app")
+	in, rest, ok := strings.Cut(v, " ")
+	if !ok {
+		return in, "", 0
+	}
+	next, ats, _ := strings.Cut(rest, " ")
+	if at, _ = strconv.ParseInt(ats, 10, 64); time.Now().Unix() >= at {
+		return next, "", 0
+	}
+	return in, next, at
+}
+
+// AppURLNext is the app URL change on its way and when it takes over
+// ("", 0 if none).
+func AppURLNext() (string, int64) {
+	_, next, at := pendingApp()
+	return next, at
 }
 
 // SetContact sets the contact line shown next to the notice path (a web form,
@@ -90,7 +136,7 @@ func validAppURL(u string) bool {
 // appURL and contact read the settings.
 // appURL is checked again when read: a later release may write it.
 func appURL() string {
-	if v, _ := data.Get(cConfig, "app"); validAppURL(v) {
+	if v, _, _ := pendingApp(); validAppURL(v) {
 		return v
 	}
 	return ""

@@ -77,7 +77,7 @@ radio|tip|5k,20k
 	testing.IssueCoins(radioAddr, chain.Coins{{"ugnot", 1_000_000}})
 	testing.SetOriginSend(chain.Coins{{"ugnot", 1_000_000}})
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))
-	radio.TipOnAir(cross(cur), 6, track(6, 0, 1), 0, "")
+	radio.TipOnAir(cross(cur), 6, track(6, 0, 3), 0, "")
 
 catalog|follow|5k
 	testing.SetRealm(testing.NewUserRealm(fan))
@@ -136,3 +136,17 @@ radio|nowplaying|5k,20k
 	println(len(radio.ScheduleJSON(0, 7200)) > 0)
 	id, _, _ := radio.NowPlaying(0)
 	println(id > 0)
+
+catalog|verify|5k
+	// the moderator's Verify of artist 2 (owned, not verified): a pending claim
+	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
+	catalog.Verify(cross(cur), 2, true)
+
+catalog|verifyfin|5k
+	// Verify of artist 2 then, 72 hours later, its FinalizeClaim: minus
+	// z_gas_verify_5k, the FinalizeClaim alone
+	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
+	catalog.Verify(cross(cur), 2, true)
+	testing.SkipHeights(72*3600/5 + 1)
+	testing.SetRealm(testing.NewUserRealm(fan))
+	catalog.FinalizeClaim(cross(cur), 2)

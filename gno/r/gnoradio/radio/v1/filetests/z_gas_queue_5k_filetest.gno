@@ -263,20 +263,26 @@ func init(cur realm) {
 	}
 	testing.SetRealm(testing.NewUserRealm(radio.Admin()))
 	radio.SetModBot(cross(cur), robotPub)
-	// Artist 9 sponsors picks of its tracks.
+	// Artist 9 sponsors picks of its tracks, once the data realm's guardian
+	// is a key apart from its owner (FundPromo requires it).
+	guard := testutils.TestAddress("guardian")
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	data.GuardianOffer(cross(cur), guard)
+	testing.SetRealm(testing.NewUserRealm(guard))
+	data.GuardianAccept(cross(cur))
 	testing.IssueCoins(chain.PackageAddress("gno.land/r/gnoradio/catalog/v1"), chain.Coins{{"ugnot", 1_000_000}})
 	testing.SetOriginSend(chain.Coins{{"ugnot", 1_000_000}})
 	testing.SetRealm(testing.NewUserRealm(owner(9)))
 	catalog.FundPromo(cross(cur))
 	testing.SetOriginSend(nil)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("w0")))
-	radio.Queue(cross(cur), 5, track(5, 0, 1))
+	radio.Queue(cross(cur), 5, track(5, 0, 3)) // each station plays its (g, 0, 1) now: a pick of it is refused
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("w1")))
-	radio.Queue(cross(cur), 5, track(5, 0, 2))
+	radio.Queue(cross(cur), 5, track(5, 0, 4)) // (g, 0, 2) plays next: a pick of it is refused
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("picker")))
-	radio.Queue(cross(cur), 6, track(6, 0, 1))
+	radio.Queue(cross(cur), 6, track(6, 0, 3))
 	testing.SetRealm(testing.NewUserRealm(author))
-	radio.QueueWithNote(cross(cur), 7, track(7, 0, 1), "for Marie", t0+600, authorCert)
+	radio.QueueWithNote(cross(cur), 7, track(7, 0, 3), "for Marie", t0+600, authorCert)
 }
 
 func main(cur realm) {
@@ -285,7 +291,7 @@ func main(cur realm) {
 }
 
 // Gas:
-// 3418317130
+// 3394591642
 
 // Storage:
 // gno.land/r/gnoradio/catalog/v1: 0

@@ -52,7 +52,16 @@ func TestURL(t *testing.T) {
 	uassert.True(t, HTTPS("https://a.example/x?y=1#z", 300))
 	uassert.False(t, HTTPS("http://a.example/x", 300))
 	uassert.False(t, HTTPS("https://ab", 300)) // 10 bytes
-	uassert.True(t, HTTPS("https://abc", 11))
-	uassert.False(t, HTTPS("https://abcd", 11))
+	uassert.True(t, HTTPS("https://a.b", 11))
+	uassert.False(t, HTTPS("https://a.bc", 11))
 	uassert.False(t, HTTPS("https://a.example/a b", 300))
+	for _, s := range []string{"https://Live.Example.org:8443/x", "https://1.2.3.4", "https://xn--bcher-kva.example?q=a@b", "https://a.example/@user"} {
+		uassert.True(t, HTTPS(s, 300), s)
+	}
+	// The host is what the browser opens: no user info, no empty or bare host.
+	for _, s := range []string{"https://gno.land@evil.example/x", "https://user:pw@a.example", "https://localhost/x",
+		"https://a..example", "https://.a.example", "https://a.example.", "https://-a.example", "https://a-.example",
+		"https://a.example:", "https://a.example:80x", "https://a.example:123456", "https://a_b.example", "https:///a.example", "https://?a.example"} {
+		uassert.False(t, HTTPS(s, 300), s)
+	}
 }

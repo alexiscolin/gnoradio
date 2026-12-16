@@ -1,6 +1,6 @@
 import { Help } from "./Help";
 import { Icon } from "./Icons";
-import { CHAIN_ID, networkLabel } from "../lib/gno";
+import { CHAIN_ID, CONCERTS, networkLabel } from "../lib/gno";
 import { realmPage } from "../lib/links";
 import type { Catalog, Navigate, View } from "../lib/types";
 import type { Actions } from "../player/useActions";
@@ -19,7 +19,7 @@ const TABS: readonly (readonly [Section, string])[] = [
   ["stations", "Stations"],
   ["library", "Library"],
   ["community", "Community"],
-  ["concerts", "Concerts"],
+  ...(CONCERTS ? [["concerts", "Concerts"] as const] : []),
   ["contribute", "Contribute"],
   ["me", "Me"],
 ];
@@ -66,20 +66,26 @@ export function Sidebar({ view, go, actions, isAdmin }: { readonly view: View; r
   );
 }
 
+/** playLabel names the play button, the full player's and the mini player's alike; loading: on, but no sound yet. */
+export const playLabel = (live: boolean, playing: boolean, loading = false): string =>
+  (live ? (playing ? "Stop listening" : "Listen live") : playing ? "Pause" : "Play") + (playing && loading ? " (loading)" : "");
+
 export function MiniPlayer({ cat, player: p, onOpen, openPick, me }: { readonly cat: Catalog; readonly player: Player; readonly onOpen: () => void; readonly openPick: (station: number, track?: number) => void; readonly me: string }) {
   const pos = usePosition(p.audio);
   const t = cat.byId.get(p.current);
+  const loading = p.playing && p.buffering; // on, but no sound yet (or stalled): say so, never a silent "playing"
   const progress = t && t.duration > 0 ? Math.min(1, pos / t.duration) : 0;
   return (
     <div className="mini">
       <button className="mini-open" onClick={onOpen} aria-label="Open player">
         <Cover t={t} size="44px" />
-        <span className="mini-txt"><b>{t?.title ?? "GnoRadio"}</b><span>{t ? t.artistName : "Tap to play"}</span></span>
+        <span className="mini-txt"><b>{t?.title ?? "GnoRadio"}</b><span>{loading ? "Loading…" : t ? t.artistName : "Tap to play"}</span></span>
       </button>
       {/* The same reach as the full player: put it on air, share it (a link that earns), play. */}
       <button className="mini-act" onClick={() => { if (p.mode === "live" || !t) openPick(p.station); else openPick(0, t.id); }} aria-label="Pick next" title="Pick what plays next on the radio"><Icon name="on-air" size={20} /></button>
       {t && <ShareButton compact title={t.title} to={p.mode === "live" ? { k: "stations", live: p.station } : { k: "track", id: t.id }} refBy={me} />}
-      <button className="mini-play" onClick={p.toggle} aria-label={p.playing ? "Pause" : "Play"}><Icon name={p.playing ? "pause" : "play"} size={20} /></button>
+      {/* The same words and icon as the full player's button: the radio stops (it never pauses), the library pauses. */}
+      <button className="mini-play" onClick={p.toggle} aria-label={playLabel(p.mode === "live", p.playing, loading)} aria-busy={loading}><Icon name={p.playing ? (p.mode === "live" ? "stop" : "pause") : "play"} size={20} /></button>
       <i style={{ width: `${String(progress * 100)}%` }} />
     </div>
   );

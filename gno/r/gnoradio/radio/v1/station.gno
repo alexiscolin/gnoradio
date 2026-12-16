@@ -93,33 +93,27 @@ func (st *station) playing(ts int64) (Slot, bool) {
 }
 
 // between is what a station plays at ts outside programmed slots: its
-// rotation, or on Main a simulcast of the hour's genre station (flow.gno):
-// what that station plays at ts, its own picks included, cut where it pauses
-// for a pick and at the hour (the app's top-of-hour jingle covers the cut).
-// The genre station never jumps (its edits re-anchor it), so neither does Main.
+// rotation, or on Main a simulcast of the station it relays (relay): what
+// that station plays at ts, its own picks included, cut where it pauses for
+// a pick and where Main hands over to the next hour's station. The genre
+// station never jumps (its edits re-anchor it), so neither does Main.
 func (st *station) between(ts int64) (track int, off, dur int64, ok bool) {
 	if st.id != MainStation {
 		_, track, off, dur, ok = st.rotationAt(ts)
 		return
 	}
-	g := hourGenre(st.t, ts)
-	if g == 0 {
+	r, until := st.relayUntil(ts)
+	if r == st {
 		return
 	}
-	gs := st.t.station(g)
-	if s, prog := gs.playing(ts); prog {
-		track, off, dur, ok = s.Track, ts-s.Start, s.Dur, true
-	} else if _, track, off, dur, ok = gs.rotationAt(ts); !ok {
+	if track, off, dur, ok = r.genreAt(ts); !ok {
 		return
-	} else {
-		for _, s := range gs.slots() { // the genre rotation pauses for its next pick
-			if s.Start > ts && s.Start < ts-off+dur {
-				dur = s.Start - (ts - off)
-			}
-		}
 	}
-	if end := ts - ts%3600 + 3600; ts-off+dur > end {
-		dur = end - (ts - off)
+	if e := ts - ts%3600 + 3600; until == 0 && ts-off+dur > e { // a song across the next hour
+		until = st.handover(e, r.id)
+	}
+	if until > 0 && ts-off+dur > until {
+		dur = until - (ts - off)
 	}
 	if st.t.dropped(MainStation, track) {
 		track = 0 // dropped from Main: silence (onAir and ScheduleJSON skip it)
@@ -127,14 +121,75 @@ func (st *station) between(ts int64) (track int, off, dur int64, ok bool) {
 	return
 }
 
-// relay is the station Main simulcasts at ts (the hour's genre station), or st.
-func (st *station) relay(ts int64) *station {
-	if st.id == MainStation {
-		if g := hourGenre(st.t, ts); g != 0 {
-			return st.t.station(g)
+// genreAt is what a genre station plays at ts: its pick, or its rotation
+// cut where it pauses for its next pick.
+func (gs *station) genreAt(ts int64) (track int, off, dur int64, ok bool) {
+	if s, prog := gs.playing(ts); prog {
+		return s.Track, ts - s.Start, s.Dur, true
+	}
+	if _, track, off, dur, ok = gs.rotationAt(ts); ok {
+		for _, s := range gs.slots() {
+			if s.Start > ts && s.Start < ts-off+dur {
+				dur = s.Start - (ts - off)
+			}
 		}
 	}
-	return st
+	return
+}
+
+// relay is the station Main simulcasts at ts, or st.
+func (st *station) relay(ts int64) *station {
+	r, _ := st.relayUntil(ts)
+	return r
+}
+
+// relayUntil is the station Main simulcasts at ts (or st): the hour's genre
+// station (flow.gno), except that Main joins it only when the song it had on
+// air at the hour ends, never midway. Until then (until, else 0) Main stays
+// on the previous hour's station. A song lasts at most maxTrack, so past
+// that into the hour this reads no more than the hour's genre.
+func (st *station) relayUntil(ts int64) (*station, int64) {
+	if st.id != MainStation {
+		return st, 0
+	}
+	g := hourGenre(st.t, ts)
+	if g == 0 {
+		return st, 0
+	}
+	if h := ts - ts%3600; ts-h < maxTrack {
+		if p := hourGenre(st.t, h-1); p != 0 && p != g {
+			if b := st.handAt(h, g); ts < b {
+				return st.t.station(p), b
+			}
+		}
+	}
+	return st.t.station(g), 0
+}
+
+// handover is when Main leaves station from at the hour h (0: it stays on).
+func (st *station) handover(h int64, from int) int64 {
+	g := hourGenre(st.t, h)
+	if g == from {
+		return 0
+	}
+	return st.handAt(h, g)
+}
+
+// handAt is when Main joins genre station g at the hour h: at h when g
+// starts a song then, else when the song g has on air at h ends. It keeps
+// the last answer: a schedule read asks it for every entry near the hour.
+func (st *station) handAt(h int64, g int) int64 {
+	if st.hoH == h && st.hoG == g {
+		return st.ho
+	}
+	b := h
+	if g != 0 {
+		if _, off, dur, ok := st.t.station(g).genreAt(h); ok && off > 0 {
+			b = h - off + dur
+		}
+	}
+	st.hoH, st.hoG, st.ho = h, g, b
+	return b
 }
 
 // pickAt is the listener pick on air at ts: the station's own or, on Main

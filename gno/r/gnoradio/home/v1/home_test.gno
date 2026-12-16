@@ -8,8 +8,10 @@ import (
 	"gno.land/p/nt/testutils/v0"
 	"gno.land/p/nt/urequire/v0"
 
+	"gno.land/p/gnoradio/store/v0"
 	"gno.land/p/gnoradio/text/v0"
 	"gno.land/r/gnoradio/catalog/v1"
+	"gno.land/r/gnoradio/data"
 	"gno.land/r/gnoradio/radio/v1"
 	"gno.land/r/gnoradio/tickets/v1"
 )
@@ -54,10 +56,15 @@ func TestPages(cur realm, t *testing.T) {
 	urequire.True(t, strings.Contains(Render("station/0"), "Main follows the time of day: one genre an hour"))
 }
 
-// verify has the catalog admin verify an artist, as a finished claim does:
-// under gno test the admin is catalog/v1's dev key, so tests take the real
-// path instead of standing in for it.
+// verify has the catalog admin verify an artist: under gno test the admin is
+// catalog/v1's dev key, so tests take the real path (Verify, FinalizeClaim)
+// and only date the claim 72 hours back (catalog/v1 tests the wait).
 func verify(cur realm, aid int) {
 	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
 	catalog.Verify(cross(cur), aid, true)
+	rec, _ := data.Get("catalog/claims", store.Pad(aid))
+	testing.SetRealm(testing.NewCodeRealm(data.Writer("catalog")))
+	data.Set(cross(cur), "catalog/claims", store.Pad(aid), store.With(rec, 2, "0"))
+	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
+	catalog.FinalizeClaim(cross(cur), aid)
 }

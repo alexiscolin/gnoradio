@@ -122,14 +122,38 @@ func TestAppURL(cur realm, t *testing.T) {
 	uassert.AbortsWithMessage(t, cur, "home: this action does not take coins", func() { SetAppURL(cross(cur), "https://gnoradio.netlify.app") })
 	testing.SetOriginSend(nil)
 	SetAppURL(cross(cur), "https://gnoradio.netlify.app")
+	at := time.Now().Unix() + appDelay
+	uassert.Equal(t, "", inApp("track/1", "Open")) // public for appDelay first
+	urequire.True(t, strings.Contains(Render(""), "The app link changes on "+date(at)+"\n> to https://gnoradio.netlify.app"), Render(""))
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("gw_stranger")))
+	uassert.AbortsWithMessage(t, cur, "home: catalog admin only", func() { CancelAppURL(cross(cur)) })
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	CancelAppURL(cross(cur)) // the data guardian vetoes
+	uassert.AbortsWithMessage(t, cur, "home: no app URL change pending", func() { CancelAppURL(cross(cur)) })
+	uassert.False(t, strings.Contains(Render(""), "The app link changes"))
+	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
+	SetAppURL(cross(cur), "https://evil.example")
+	testing.SkipHeights(appDelay/5 - 2)
+	SetAppURL(cross(cur), "https://gnoradio.netlify.app") // restarts the clock
+	testing.SkipHeights(appDelay/5 - 2)
+	uassert.Equal(t, "", inApp("track/1", "Open"))
+	testing.SkipHeights(3)
 	v, _ := data.Get(cConfig, "app") // a later home release reads it there
-	uassert.Equal(t, "https://gnoradio.netlify.app", v)
+	uassert.True(t, strings.HasPrefix(v, " https://gnoradio.netlify.app "))
 	uassert.Equal(t, "[Open](https://gnoradio.netlify.app/track/1)", inApp("track/1", "Open"))
 	urequire.True(t, strings.Contains(Render("track/1"), "https://gnoradio.netlify.app/track/1"))
 	urequire.True(t, strings.Contains(Render(""), "**[▶ Listen now](https://gnoradio.netlify.app/)**"))
 	testing.SetRealm(testing.NewUserRealm(catalog.Admin()))
 	SetAppURL(cross(cur), "")
+	urequire.True(t, strings.Contains(Render(""), "> to none (`AppURLNext()`)"))
+	CancelAppURL(cross(cur))
+	uassert.Equal(t, "[Open](https://gnoradio.netlify.app/track/1)", inApp("track/1", "Open"))
+	SetAppURL(cross(cur), "")
+	testing.SkipHeights(appDelay/5 + 1)
 	uassert.Equal(t, "", inApp("track/1", "Open"))
+	// the next test starts its clock afresh: leave nothing pending
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gnoradio/home/v1"))
+	data.Set(cross(cur), cConfig, "app", "")
 }
 
 func TestEmptyStates(t *testing.T) {
@@ -151,10 +175,42 @@ func TestPastConcertsSurviveCancelSpam(cur realm, t *testing.T) {
 	testing.SkipHeights(3 * 720)
 	testing.SetRealm(testing.NewUserRealm(spam))
 	catalog.RegisterArtist(cross(cur), "Past Spam", "")
-	far := time.Now().Add(24 * 365 * 70 * time.Hour).UTC().Format("2006-01-02 15:04")
+	far := time.Now().Add(24 * 365 * time.Hour).UTC().Format("2006-01-02 15:04")
 	for i := 0; i < maxPastScan+5; i++ {
 		tickets.CancelEvent(cross(cur), tickets.CreateEvent(cross(cur), "Spam "+text.Itoa(i), "Nowhere", "", far, "0", 1))
 	}
 	past := strings.SplitN(Render("concerts"), "## Past concerts", 2)[1]
 	urequire.True(t, strings.Contains(past, "Kept Show"), past)
+}
+
+// The banner shows a pending owner change and guardian replacement of the
+// data realm with their dates, and whether the guardian can veto.
+func TestBannerShowsHandovers(cur realm, t *testing.T) {
+	to := testutils.TestAddress("gw_next")
+	testing.SetRealm(testing.NewUserRealm(data.Owner()))
+	data.Offer(cross(cur), to)
+	at := time.Now().Unix() + data.HANDOVER
+	page := Render("")
+	urequire.True(t, strings.HasPrefix(page, "> [!WARNING] GnoRadio's owner may change on "+date(at)+"\n> "+to.String()+
+		" can take the owner role from then; the guardian can veto it"), page)
+	data.GuardianReplace(cross(cur), to)
+	urequire.True(t, strings.Contains(Render(""), "> [!WARNING] GnoRadio's guardian changes on "+date(at)+"\n> The owner named "+
+		to.String()+"; the guardian can veto it"))
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	data.Veto(cross(cur), "guardian", to)
+	testing.SetRealm(testing.NewUserRealm(data.Owner()))
+	data.GuardianReplace(cross(cur), to)
+	urequire.True(t, strings.Contains(Render(""), "> [!WARNING] GnoRadio's guardian changes on "+date(time.Now().Unix()+data.SLOW)+
+		"\n> The owner named "+to.String()+"; it cannot be vetoed"))
+	data.GuardianReplace(cross(cur), "")
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	data.Endorse(cross(cur), to)
+	urequire.True(t, strings.Contains(Render(""), to.String()+" can take the owner role from then; the guardian endorsed it: only the guardian can still veto it"))
+	data.Veto(cross(cur), "owner", to)
+	testing.SetRealm(testing.NewUserRealm(data.Owner()))
+	data.Offer(cross(cur), chain.PackageAddress("gno.land/r/gnoradio/data"))
+	urequire.True(t, strings.HasPrefix(Render(""), "> [!WARNING] GnoRadio's owner may renounce on "+date(time.Now().Unix()+data.HANDOVER)+
+		"\n> Releases and pauses would then end for good; the guardian can veto it until then"))
+	data.Offer(cross(cur), "")
+	uassert.False(t, strings.Contains(Render(""), "[!WARNING]"))
 }

@@ -178,6 +178,13 @@ export function trackProblems(d: TrackDraft, self: string, hosts: Hosts = {}): s
   return out;
 }
 
+/**
+ * WALLET_ONLY is said under the Give field: a g1 address can be a realm's (a contract), which
+ * TransferTicket accepts but which can never present, use or give the ticket back. Nothing in the
+ * address tells the two apart, so the giver is told before they sign.
+ */
+export const WALLET_ONLY = "Wallet addresses only: a ticket given to a realm's (contract's) address can never be used or given back.";
+
 /** giftProblem says why TransferTicket would refuse this recipient, "" when it would not. */
 export function giftProblem(to: string, me: string): string {
   if (to === "") return "Enter the recipient's g1 address";

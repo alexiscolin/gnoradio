@@ -13,13 +13,15 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL: "http://127.0.0.1:5173",
-    channel: "chrome", // the installed Google Chrome: no browser download
     reducedMotion: "reduce", // splash and dial skip their animations
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "desktop", use: { viewport: { width: 1440, height: 900 } } },
-    { name: "mobile", use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 } },
+    // channel "chrome": the installed Google Chrome, no browser download.
+    { name: "desktop", testIgnore: /player-webkit/, use: { channel: "chrome", viewport: { width: 1440, height: 900 } } },
+    { name: "mobile", testIgnore: /player-webkit/, use: { channel: "chrome", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 } },
+    // Safari's engine, for the player only (`npx playwright install webkit` once).
+    { name: "webkit", testMatch: /player-webkit/, use: { browserName: "webkit", viewport: { width: 1440, height: 900 } } },
   ],
   webServer: { command: "npm run dev", url: "http://127.0.0.1:5173", reuseExistingServer: true, timeout: 60_000 },
 });

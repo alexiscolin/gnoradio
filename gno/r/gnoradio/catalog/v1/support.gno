@@ -34,7 +34,10 @@ func SupportGnoRadio(cur realm) {
 	emitEvent("Supported", "by", caller.String(), "amount", text.Itoa64(amt))
 }
 
-// SetTreasury changes where GnoRadio's support goes; "" (the default) takes none. Admin only.
+// SetTreasury changes where GnoRadio's support goes; "" (the default) takes
+// none. The change is public for claimDelay, then takes over by itself;
+// another SetTreasury replaces it and restarts the clock, CancelTreasury
+// drops it. Admin only.
 func SetTreasury(cur realm, to address) {
 	onlyAdmin(cur)
 	if to != "" && !role.Canonical(to) { // "" switches support off
@@ -44,9 +47,45 @@ func SetTreasury(cur realm, to address) {
 		panic("catalog: the treasury cannot be a GnoRadio realm")
 	}
 	t := rd()
-	emitEvent("TreasuryChanged", "from", treasury(t).String(), "to", to.String())
-	t.set(cConfig, "treasury", to.String())
+	from, _, _ := pending(t.val(cConfig, "treasury"))
+	at := text.Itoa64(now() + claimDelay)
+	t.set(cConfig, "treasury", from+" "+to.String()+" "+at)
 	save(cur, t)
+	emitEvent("TreasuryChanging", "from", from, "to", to.String(), "at", at)
+}
+
+// CancelTreasury drops a treasury change not yet in force. The admin or the
+// data realm's guardian.
+func CancelTreasury(cur realm) {
+	if g := data.Guardian(); g != "" && cur.Previous().Address() == g {
+		noPayment()
+	} else {
+		onlyAdmin(cur)
+	}
+	t := rd()
+	in, to, at := pending(t.val(cConfig, "treasury"))
+	if at == 0 {
+		panic("catalog: no treasury change pending")
+	}
+	t.set(cConfig, "treasury", in)
+	save(cur, t)
+	emitEvent("TreasuryChangeCancelled", "to", to)
+}
+
+// pending reads a setting the admin changes in public: "<in force>" or
+// "<in force> <next> <at>", next taking over at at by itself (no value
+// holds a space). It returns the value in force now, and the change on its
+// way ("", 0 if none).
+func pending(v string) (in, next string, at int64) {
+	in, rest, ok := strings.Cut(v, " ")
+	if !ok {
+		return v, "", 0
+	}
+	next, ats, _ := strings.Cut(rest, " ")
+	if at = text.Atoi64(ats); now() >= at {
+		return next, "", 0
+	}
+	return in, next, at
 }
 
 // SetMonthlyGoal sets the monthly support goal shown in the app (ugnot). Admin only.
@@ -61,9 +100,20 @@ func SetMonthlyGoal(cur realm, ugnot int64) {
 	emitEvent("MonthlyGoal", "ugnot", text.Itoa64(ugnot))
 }
 
-func treasury(t *tx) address { return address(t.val(cConfig, "treasury")) }
+func treasury(t *tx) address {
+	in, _, _ := pending(t.val(cConfig, "treasury"))
+	return address(in)
+}
 
+// Treasury is where GnoRadio's support goes now ("" none).
 func Treasury() address { return treasury(rd()) }
+
+// TreasuryNext is the treasury change on its way and when it takes over
+// ("", 0 if none).
+func TreasuryNext() (address, int64) {
+	_, next, at := pending(rd().val(cConfig, "treasury"))
+	return address(next), at
+}
 
 // SupportInfo returns GnoRadio's public funding state for this month.
 func SupportInfo() (to address, total int64, supporters int, monthTotal, goal int64) {
@@ -123,7 +173,8 @@ func ActivityJSON(limit int) string {
 func SupportJSON() string {
 	to, total, supporters, mt, goal := SupportInfo()
 	var b strings.Builder
-	b.WriteString(`{"treasury":` + text.Str(to.String()) + `,"total":` + text.Itoa64(total) + `,"supporters":` + text.Itoa(supporters) +
+	next, at := TreasuryNext()
+	b.WriteString(`{"treasury":` + text.Str(to.String()) + `,"treasuryNext":` + text.Str(next.String()) + `,"treasuryAt":` + text.Itoa64(at) + `,"total":` + text.Itoa64(total) + `,"supporters":` + text.Itoa(supporters) +
 		`,"month":` + text.Str(month(now())) + `,"monthTotal":` + text.Itoa64(mt) + `,"goal":` + text.Itoa64(goal) + `,"top":[`)
 	for i, r := range rd().top(topSupport) {
 		if i > 0 {

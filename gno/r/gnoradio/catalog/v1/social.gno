@@ -111,8 +111,9 @@ func TipWithSupport(cur realm, trackID int, supportPct int) {
 
 // tip pays total from this realm's balance for caller. The artist's promo
 // share (promo.gno) of the artist side goes to picker and ref, when given and
-// neither the tipper nor the artist, and only when the tipper did not pick
-// the track themselves; collaborators split what is left.
+// neither the tipper nor the artist nor a collaborator (as PromoReserve), and
+// only when the tipper did not pick the track themselves; collaborators split
+// what is left.
 func tip(cur realm, caller address, total int64, trackID, supportPct int, picker, ref address) (toPicker, toRef int64) {
 	if supportPct < 0 || supportPct > maxSupportPct {
 		panic("catalog: supportPct must be between 0 and 50")
@@ -144,16 +145,17 @@ func tip(cur realm, caller address, total int64, trackID, supportPct int, picker
 	// A tipper who picked the track themselves brings no listener: no promo
 	// share goes out, neither to the pick nor to a link they name.
 	selfPicked := picker == caller
-	if selfPicked || picker == owner || !role.Canonical(picker) || data.IsGnoRadio(picker) {
+	splits := store.Field(rec, fSplits)
+	if selfPicked || picker == owner || inSplits(splits, picker) || !role.Canonical(picker) || data.IsGnoRadio(picker) {
 		picker = ""
 	}
 	self := cur.Address()
 	bk := banker.NewBanker(banker.BankerTypeRealmSend, cur)
 	// This realm holds nothing between transactions: the tip is all it has.
-	if bk.GetCoins(self).AmountOf(denom) < total {
+	if bk.GetCoin(self, denom) < total {
 		panic("catalog: the tip did not arrive")
 	}
-	if selfPicked || ref == caller || ref == owner || ref == picker || !role.Canonical(ref) || data.IsGnoRadio(ref) {
+	if selfPicked || ref == caller || ref == owner || ref == picker || inSplits(splits, ref) || !role.Canonical(ref) || data.IsGnoRadio(ref) {
 		ref = ""
 	}
 	artistID := text.Atoi(store.Field(rec, fArtist))
@@ -162,7 +164,7 @@ func tip(cur realm, caller address, total int64, trackID, supportPct int, picker
 
 	rest := artistSide
 	var paidTo strings.Builder
-	if splits := store.Field(rec, fSplits); splits != "" {
+	if splits != "" {
 		for _, p := range strings.Split(splits, ",") {
 			to, pct, _ := strings.Cut(p, ":")
 			share := artistSide * text.Atoi64(pct) / 100
@@ -206,6 +208,11 @@ func tip(cur realm, caller address, total int64, trackID, supportPct int, picker
 	emitEvent("Tipped", "track", id, "by", caller.String(), "amount", text.Itoa64(amt), "paid", paidTo.String(), "support", text.Itoa64(platform),
 		"picker", picker.String(), "toPicker", text.Itoa64(toPicker), "ref", ref.String(), "toRef", text.Itoa64(toRef))
 	return toPicker, toRef
+}
+
+// inSplits reports whether a is a collaborator in splits ("addr:pct,...").
+func inSplits(splits string, a address) bool {
+	return a != "" && strings.Contains(","+splits, ","+a.String()+":")
 }
 
 // ---- Albums ----

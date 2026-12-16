@@ -57,14 +57,31 @@ afterEach(() => {
 });
 
 describe("a pointer's preview", () => {
-  it("names the platform and never calls it, whether or not it would answer", async () => {
-    for (const [audio, name] of [["audius:Ab1", "Audius"], ["jamendo:42", "Jamendo"]] as const) {
+  it("is neutral, never a made-up name, and never calls the platform, whether or not it would answer", async () => {
+    for (const audio of ["audius:Ab1", "jamendo:42"]) {
       rpc.mockImplementation(chain((q) => (q.includes("TrackJSON(14)") ? { id: 14, title: "", artistName: "", cover: "", audio } : undefined)));
       const t = await tags("/track/14");
-      expect(t.title).toBe(`${name} track · ${name} artist · GnoRadio`);
+      expect(t.title).toBe("A track on GnoRadio");
+      expect(t.desc).toBe("Listen to a track on GnoRadio, the community radio on gno.land.");
+      expect(t.html).not.toMatch(/(Jamendo|Audius) (track|artist)/);
+      expect(t.html).toContain('og:url" content="https://radio.example/track/14"');
       expect(rpc.mock.calls.every(([u]) => u === "https://rpc.test")).toBe(true); // the chain only, no platform
       rpc.mockClear();
     }
+  });
+
+  it("gives a pointer's artist (no name on chain) its own card and address, not the home page's", async () => {
+    rpc.mockImplementation(chain((q) => (q.includes("ArtistJSON(169)") ? { name: "", bio: "", tracks: [14], verified: false } : q.includes("TrackJSON(14)") ? { id: 14, title: "", artistName: "", cover: "", audio: "jamendo:42" } : undefined)));
+    const t = await tags("/artist/169");
+    expect(t.title).toBe("An artist · GnoRadio");
+    expect(t.image).toMatch(/\/og\/artist\/169\.png/);
+    expect(t.html).toContain('og:url" content="https://radio.example/artist/169"');
+    expect(t.html).not.toMatch(/(Jamendo|Audius) (track|artist)|Latest: </);
+  });
+
+  it("shows a title without its leading track number", async () => {
+    rpc.mockImplementation(chain((q) => (q.includes("TrackJSON(15)") ? { id: 15, title: "03. Bar", artistName: "Ana", cover: "", audio: "ipfs://bafy" } : undefined)));
+    expect((await tags("/track/15")).title).toBe("Bar · Ana · GnoRadio");
   });
 });
 
@@ -149,15 +166,20 @@ describe("meta", () => {
     for (const path of ["/artist/3", "/album/2", "/playlist/5"]) expect((await tags(path)).og, path).not.toBe("GnoRadio"); // a card, not the untouched page
   });
 
-  it("returns the page as is for unknown pages, bad ids and RPC failures", async () => {
-    for (const path of ["/stations", "/track/none", "/listener/g1nope", `/door/x-${WALLET}`, "/concerts"]) expect(await run(path), path).toBe(page);
+  it("keeps the page's own tags for unknown pages, bad ids and RPC failures, with the page's own address", async () => {
+    const kept = async (path: string) => {
+      const t = await tags(path);
+      expect(t.og, path).toBe("GnoRadio");
+      expect(t.html, path).toContain(`og:url" content="https://radio.example${path}"`); // never the home page's "/"
+    };
+    for (const path of ["/stations", "/track/none", "/listener/g1nope", `/door/x-${WALLET}`, "/concerts"]) await kept(path);
     expect(rpc).not.toHaveBeenCalled();
-    expect(await run("/track/99")).not.toBe(page); // the fake answers every TrackJSON
-    expect(await run("/album/77")).toBe(page); // a realm error
+    expect((await tags("/track/99")).og).not.toBe("GnoRadio"); // the fake answers every TrackJSON
+    await kept("/album/77"); // a realm error
     rpc.mockResolvedValue(Response.json({ result: {} }));
-    expect(await run("/track/3")).toBe(page);
+    await kept("/track/3");
     rpc.mockRejectedValue(new Error("down"));
-    expect(await run("/track/3")).toBe(page);
+    await kept("/track/3");
   });
 });
 

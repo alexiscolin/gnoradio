@@ -58,8 +58,8 @@ func newSponsor(cur realm, name string, n int, dur string) sponsor {
 	for i := 0; i < n; i++ {
 		ids = append(ids, publish(cur, name+" "+text.Itoa(i), 5, dur))
 	}
-	testing.SetRealm(testing.NewUserRealm(boss))
-	catalog.Verify(cross(cur), aid, true)
+	verify(cur, aid)
+	guarded(cur)
 	syncVault()
 	testing.IssueCoins(catalogAddr, ugnots(ugnot))
 	testing.SetOriginSend(ugnots(ugnot))
@@ -74,7 +74,9 @@ func newSponsor(cur realm, name string, n int, dur string) sponsor {
 // sponsorSetup is a fresh radio and a sponsor of n one-minute tracks on station 5.
 func sponsorSetup(cur realm, name string, n int) sponsor {
 	reset(cur)
-	return newSponsor(cur, name, n, "1:00")
+	sp := newSponsor(cur, name, n+2, "1:00")
+	sp.ids = sp.ids[2:] // the station plays the first now and the second next: a pick of either is refused
+	return sp
 }
 
 // held is the artist's reservation for a pick ending at end (catalog lapseDay).
@@ -351,8 +353,36 @@ func TestSponsoredRefundSurvivesArtistHide(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(pickPay), claim(cur, picker, 5, s.Start))
 }
 
+// guarded hands the data realm's guardian role to a key apart from its
+// owner, as FundPromo requires (once: the data realm keeps it).
+func guarded(cur realm) {
+	g := testutils.TestAddress("guardian")
+	if data.Guardian() == g {
+		return
+	}
+	testing.SetRealm(testing.NewUserRealm(data.Guardian()))
+	data.GuardianOffer(cross(cur), g)
+	testing.SetRealm(testing.NewUserRealm(g))
+	data.GuardianAccept(cross(cur))
+}
+
+// assignLater hands an unclaimed profile to w, as the admin does:
+// AssignArtist makes a pending claim, FinalizeClaim applies it once its wait
+// is over (backdated here; catalog's TestAssignDelayed waits for real).
+func assignLater(cur realm, aid int, w address) {
+	testing.SetRealm(testing.NewUserRealm(boss))
+	catalog.AssignArtist(cross(cur), aid, w)
+	claims := "catalog/claims"
+	rec, _ := data.Get(claims, store.Pad(aid))
+	testing.SetRealm(testing.NewCodeRealm("gno.land/r/gnoradio/catalog/v1"))
+	data.Set(cross(cur), claims, store.Pad(aid), store.Rec(w.String(), "", "0", store.Field(rec, 3)))
+	testing.SetRealm(testing.NewUserRealm(w))
+	catalog.FinalizeClaim(cross(cur), aid)
+}
+
 // fundAs funds artist aid's budget from w, as FundPromo does from a wallet.
 func fundAs(cur realm, w address) {
+	guarded(cur)
 	syncVault()
 	testing.IssueCoins(catalogAddr, ugnots(ugnot))
 	testing.SetOriginSend(ugnots(ugnot))
@@ -372,10 +402,11 @@ func TestSponsoredAfterOwnerChange(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	aid := catalog.CreateArtist(cross(cur), catalog.OriginCurated, "Handover Band", "", "")
 	var ids []int
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 5; i++ {
 		ids = append(ids, ImportTrack(cross(cur), aid, "Handover "+text.Itoa(i), 5, "1:00", "CC0-1.0", "", "ipfs://"+cid, "", "", "", "https://archive.org/details/handover", "Handover by the band"))
 	}
-	catalog.AssignArtist(cross(cur), aid, o1)
+	ids = ids[2:] // the station plays the first now and the second next: a pick of either is refused
+	assignLater(cur, aid, o1)
 	fundAs(cur, o1)
 	testing.SetRealm(testing.NewUserRealm(dave))
 	Sync(cross(cur), 50)
@@ -391,7 +422,7 @@ func TestSponsoredAfterOwnerChange(cur realm, t *testing.T) {
 	// The profile changes hands; the new owner's funding refunds the old one.
 	testing.SetRealm(testing.NewUserRealm(boss))
 	catalog.ResetOwner(cross(cur), aid)
-	catalog.AssignArtist(cross(cur), aid, o2)
+	assignLater(cur, aid, o2)
 	fundAs(cur, o2)
 	testing.SetRealm(testing.NewUserRealm(p2))
 	QueueSponsored(cross(cur), ChoiceStation, ids[1]) // the same lapse day as p1's
@@ -429,10 +460,11 @@ func TestSponsoredBackToSameFunder(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(boss))
 	aid := catalog.CreateArtist(cross(cur), catalog.OriginCurated, "Round Trip Band", "", "")
 	var ids []int
-	for i := 0; i < 2; i++ {
+	for i := 0; i < 4; i++ {
 		ids = append(ids, ImportTrack(cross(cur), aid, "Trip "+text.Itoa(i), 5, "1:00", "CC0-1.0", "", "ipfs://"+cid, "", "", "", "https://archive.org/details/trip", "Trip by the band"))
 	}
-	catalog.AssignArtist(cross(cur), aid, o1)
+	ids = ids[2:] // the station plays the first now and the second next: a pick of either is refused
+	assignLater(cur, aid, o1)
 	fundAs(cur, o1)
 	testing.SetRealm(testing.NewUserRealm(dave))
 	Sync(cross(cur), 50)
@@ -445,7 +477,7 @@ func TestSponsoredBackToSameFunder(cur realm, t *testing.T) {
 	for _, o := range []address{o2, o1} { // there and back
 		testing.SetRealm(testing.NewUserRealm(boss))
 		catalog.ResetOwner(cross(cur), aid)
-		catalog.AssignArtist(cross(cur), aid, o)
+		assignLater(cur, aid, o)
 		fundAs(cur, o)
 	}
 	testing.SetRealm(testing.NewUserRealm(p2))

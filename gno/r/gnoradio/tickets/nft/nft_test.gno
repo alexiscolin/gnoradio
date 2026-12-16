@@ -87,6 +87,12 @@ func TestOnlyTicketsWriter(cur realm, t *testing.T) {
 	uassert.Equal(t, int64(0), BalanceOf(alice))
 	uassert.Equal(t, address(""), Holder(901))
 
+	// A wallet's GRC721 send (Adena calls TransferFrom) is pointed to the
+	// GnoRadio gift, and moves nothing.
+	testing.SetRealm(testing.NewUserRealm(bob))
+	uassert.AbortsContains(t, cur, data.Writer("tickets")+".TransferTicket", func() { TransferFrom(cross(cur), bob, alice, "900") })
+	uassert.Equal(t, bob, Holder(900))
+
 	// A paused tickets role mints and moves nothing.
 	owner := chain.PackageAddress("gno.land/r/gnoradio/data/dev")
 	testing.SetRealm(testing.NewUserRealm(owner))

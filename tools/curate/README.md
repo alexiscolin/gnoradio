@@ -14,10 +14,11 @@ python3 curate.py fetch                      # "approved" seeds only
 python3 curate.py fetch --include-review     # + "to_review" seeds
 python3 curate.py fetch --seed "Komiku"      # a single seed (status ignored)
 python3 curate.py loud                       # ebur128 on the first 60 s (HTTP range), flags clipping / loudness, never drops
-python3 curate.py hash --max 50              # sha256 (+ LUFS with ffmpeg) of non-Audius files
+python3 curate.py hash --max 50              # sha256, real duration (+ LUFS with ffmpeg) of non-Audius files
 python3 -m http.server 8077                  # then open http://localhost:8077/review.html
 python3 curate.py batch                      # approved.json → import_batch.json
 python3 curate.py batch --dry-run            # check every row against the realm rules, write nothing
+python3 check_playable.py launch --fix       # before any import: every file plays, every duration is the file's
 ```
 
 1. **`seeds.json`**: the allowlist. Each seed gives a source (`archive`, `ccmixter`, `audius`), an artist, a collection or a query, a default genre (1 to 20) and a status (archive kind `items` whitelists item identifiers: `ids`, optional `genre_overrides`, `only_licenses`; `exclude_title_re` skips titles):
@@ -32,11 +33,38 @@ python3 curate.py batch --dry-run            # check every row against the realm
    - **for Audius**: no remix, cover, stem or gated track, and a cover image is required.
 
    The result goes to `candidates.json`, in the `ImportTrack` format.
-3. **`hash`** downloads the non-Audius files to compute their sha256. The result is cached in `hashes.json`.
+3. **`hash`** downloads the non-Audius files to compute their sha256 and their real duration, which replaces
+   the source's (archive.org's `length` is size over bitrate, embedded cover art included: up to 81 s too long
+   on the launch catalog). The result is cached in `hashes.json`.
 4. **`review.html`**: listen to a clip of each track (from 30% of its length).
    - Keys: `K` keep, `D` drop, `N`/`P` next/previous; `1`–`9`, `0` to fix the genre (1 to 10, with `Shift` 11 to 20).
    - Decisions stay in the browser. **Export approved.json** writes the final file.
 5. **`batch`** writes `import_batch.json`: the artists to create first, then the tracks, with the count per genre (target: 80 per station). It blocks tracks without a sha256 and ccMixter tracks without a mirror.
+
+## Before any import: `check_playable.py`
+
+`tools/deploy/import.py` imports the batches' durations as they are, and a station's slot lasts the listed
+duration whatever the file does: listed too long is dead air for every listener, too short cuts the
+end. So run, with `JAMENDO_CLIENT_ID` set for the Jamendo pointers:
+
+    python3 tools/curate/check_playable.py launch [--fix] [--out DIR]
+    python3 tools/curate/check_playable.py onyx [--ns NS]      # what a chain holds, read-only
+    python3 tools/curate/check_playable.py --selftest
+
+It fetches each file as the app plays it (archive.org URL, IPFS gateways, Audius stream, Jamendo's
+signed mp32 URL; at most 6 requests per host, backoff on 429/5xx), then reads its real duration from
+a few KiB (MP3 Xing/Info/VBRI frame count; Ogg last granule), else from the whole MP3, its frames
+walked one by one up to its trailing tags (ID3v1, APEv2, Lyrics3); a file whose walk stops before
+its end is reported unmeasured. Never size over bitrate: a VBR file may open on a constant stretch,
+and tags are not audio.
+It exits 1 while a track is dead, a duration is wrong (more than 1 s from the file's, rounded
+down) or a file is unmeasured (check those by hand, then `--allow-unmeasured`), and writes
+`results_*.csv`, `dead_*.csv`, `durations_*.csv`. `--fix` writes the measured duration, rounded
+down, into `import_batch.json`, `pointers_batch.json` and `candidates.json`: a slot then never
+outlasts its file, and what it cuts is the last fraction of a second (the fade-out or the encoder's
+padding). A chain that already holds the old durations is corrected with
+`tools/deploy/durations.py <net> <key> <namespace>` (`--dry-run` first): one `radio.EditTrack` per
+track, signed by the catalog admin.
 
 ## Devnet seed
 
@@ -65,7 +93,8 @@ Excluded: Free Music Archive (its terms forbid direct links), SoundCloud (radio 
 
 `pointers.py` builds a batch of pointers (`audius:<id>`, `jamendo:<id>`: genre, duration and
 licence only, no title) for `tools/deploy/import.py`. The app reads their titles live; see
-docs/DEPLOY.md, "Launch policy".
+docs/DEPLOY.md, "Launch policy". Their duration is the platform's, which may exceed the file the
+app plays (Jamendo's mp32 stream by up to 23 s): `check_playable.py launch --fix` replaces it.
 
     python3 tools/curate/pointers.py audius <handle>... [--max 60]
     JAMENDO_CLIENT_ID=… python3 tools/curate/pointers.py jamendo <artist id>... [--max 60]

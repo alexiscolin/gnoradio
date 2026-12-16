@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Catalog } from "../lib/types";
 import type { Actions } from "../player/useActions";
 import { Studio } from "./Community";
 
 vi.mock("../lib/names", () => ({ useNames: () => () => "@alice" }));
+vi.mock("../lib/community", async (orig) => ({ ...(await orig<object>()), loadFeeNext: () => Promise.resolve({ ugnot: 750_000, at: 1_800_000_000 }) }));
 
 afterEach(cleanup);
 
@@ -23,5 +24,12 @@ describe("Studio", () => {
     fireEvent.change(screen.getByLabelText(/^Number/), { target: { value: "5" } }); // another artist starts over
     fireEvent.click(btn());
     expect(refreshArtist).toHaveBeenLastCalledWith(5, 0);
+  });
+
+  it("A2 says a new ticket fee waits 72 hours and can be cancelled, and shows the pending one", async () => {
+    render(<Studio cat={cat} go={() => undefined} actions={{ pending: "" } as unknown as Actions} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(screen.getByText(/takes over 72 hours after you set it; until then you or the guardian can cancel it/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/^Pending: 0\.75 GNOT from 15 Jan 2027.*CancelServiceFee/);
   });
 });

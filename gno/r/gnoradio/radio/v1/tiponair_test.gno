@@ -28,11 +28,12 @@ func onAirSetup(cur realm, name string, verified bool) (a, b int) {
 	reset(cur)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress(name)))
 	aid := catalog.RegisterArtist(cross(cur), name, "")
+	publish(cur, "On air", 5, "1:00")  // the station plays it now: a pick of it is refused
+	publish(cur, "Up next", 5, "1:00") // and this one next: a pick of it is refused too
 	a = publish(cur, name+" A", 5, "1:00")
 	b = publish(cur, name+" B", 5, "1:00")
 	if verified {
-		testing.SetRealm(testing.NewUserRealm(boss))
-		catalog.Verify(cross(cur), aid, true)
+		verify(cur, aid)
 		testing.SetRealm(testing.NewUserRealm(testutils.TestAddress(name)))
 		catalog.SetPromoShare(cross(cur), 5) // opt-in: 0% by default
 	}
@@ -123,8 +124,7 @@ func TestTipOnAirGuards(cur realm, t *testing.T) {
 	testing.SetOriginSend(nil) // left by the aborted tip
 
 	// The admin's curator picks earn nothing.
-	testing.SetRealm(testing.NewUserRealm(boss))
-	catalog.Verify(cross(cur), catalog.ArtistOf(testutils.TestAddress("Tip Guard Artist")), true)
+	verify(cur, catalog.ArtistOf(testutils.TestAddress("Tip Guard Artist")))
 	testing.SetRealm(testing.NewUserRealm(erin))
 	CuratorQueue(cross(cur), 5, b)
 	testing.SkipHeights(13) // after carol's pick
