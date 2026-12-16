@@ -53,7 +53,7 @@ const (
 	maxValue    = 16 << 10
 	maxOps      = 64
 	maxPage     = 100
-	maxColls    = 32 // per role
+	maxColls    = 64 // per role (catalog/v1 makes 25); a Set with all 256 made costs ~1M gas
 	maxCollName = 32
 	maxPath     = 100
 )
@@ -574,7 +574,7 @@ func mustColl(name string) *bptree.BPTree {
 }
 
 // Make creates a collection under the caller's role (nothing if it exists):
-// "<role>/<name>", name of a-z 0-9 _, at most 32 bytes in all, 32 per role.
+// "<role>/<name>", name of a-z 0-9 _, at most 32 bytes in all, 64 per role.
 func Make(cur realm, name string) {
 	gate(cur, name)
 	if coll(name) != nil {
@@ -591,7 +591,7 @@ func Make(cur realm, name string) {
 	}
 	i := roleOf(name)
 	if nColls[i] >= maxColls {
-		panic("data: 32 collections per role")
+		panic("data: 64 collections per role")
 	}
 	nColls[i]++
 	t := bptree.NewBPTree32()

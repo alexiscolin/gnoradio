@@ -472,7 +472,7 @@ func HideEvent(cur realm, eventID int, hidden bool, reason string) {
 	}
 	e.Hidden, e.Removed = hidden, reason
 	ops := store.Ops{}.Set(cEvents, store.Pad(e.ID), record(e))
-	if visible(e) && !e.Cancelled && e.Start > now() {
+	if visible(e) && !e.Cancelled { // past concerts too: PastEvents reads this index (as reindex)
 		ops = ops.Set(cUpcoming, upKey(e), "")
 	} else {
 		ops = ops.Del(cUpcoming, upKey(e))

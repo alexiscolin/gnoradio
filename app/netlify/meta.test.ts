@@ -6,6 +6,9 @@ import { REALMS, runtimeEnv } from "../src/lib/realms";
 import { WALLET, chain } from "./testing";
 import { FEATURES_META } from "../src/lib/seo";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 const HTML = `<html><head><title>GnoRadio</title>
 <meta name="description" content="Community radio" />
 <meta property="og:title" content="GnoRadio" />
@@ -50,7 +53,7 @@ const tags = async (path: string) => {
 beforeEach(() => {
   rpc = vi.fn(chain(world));
   vi.stubGlobal("fetch", rpc);
-  vi.stubGlobal("Netlify", { env: { get: () => "https://rpc.test" } });
+  vi.stubGlobal("Netlify", { env: { get: (k: string) => (k === "VITE_NETWORK" ? "onyx" : "https://rpc.test") } });
 });
 afterEach(() => {
   vi.unstubAllGlobals();

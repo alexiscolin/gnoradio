@@ -99,6 +99,8 @@
   to = "/index.html"
   status = 200
 
+# connect-src lists the RPCs the page reads (onyx, mainnet): a site that sets VITE_RPC to another host
+# must add that host to connect-src too, or the browser blocks every read.
 [[headers]]
   for = "/*"
   [headers.values]

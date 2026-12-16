@@ -67,6 +67,19 @@ radio|refresh|5k,20k
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))
 	radio.Refresh(cross(cur), track(5, 3, 2))
 
+radio|hideartist|5k,20k
+	// refreshartist50's baseline: the hide alone
+	testing.SetRealm(testing.NewUserRealm(owner(3)))
+	catalog.HideOwn(cross(cur), "artist", 3, true)
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))
+
+radio|refreshartist50|5k,20k
+	// the worst batch: a just-hidden artist (250 tracks) loses its first 50 everywhere
+	testing.SetRealm(testing.NewUserRealm(owner(3)))
+	catalog.HideOwn(cross(cur), "artist", 3, true)
+	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))
+	radio.RefreshArtist(cross(cur), 3, 0)
+
 radio|sync|5k,20k
 	testing.SkipHeights(720)
 	testing.SetRealm(testing.NewUserRealm(testutils.TestAddress("fan")))

@@ -4,6 +4,9 @@ import meta from "./functions/meta.mjs";
 import { bucketOf, metaOf, parseBucket } from "./refs";
 import { chain } from "./testing";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 const AUDIUS = { data: [{ id: "Ab1", title: "Midnight Drive", permalink: "/nt/midnight-drive", is_streamable: true, artwork: { "480x480": "https://creatornode.audius.co/a.jpg" }, user: { id: "u1", name: "Night Tapes" } },
   { id: "Off", title: "Gone", is_streamable: false, user: { name: "X" } }] };
 const JAMENDO = { headers: { status: "success" }, results: [{ id: "42", name: "Sunrise", artist_name: "Lobo", artist_id: "7", album_image: "https://usercontent.jamendo.com/a.jpg", shareurl: "https://www.jamendo.com/track/42", audio: "https://prod-1.storage.jamendo.com/?trackid=42&format=mp32" },

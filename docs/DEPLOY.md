@@ -114,7 +114,7 @@ fresh chain). To import one again after a wrong import: `HideTrack`, then
 Measured on a local chain running mainnet's code (gno v1.8.1) with mainnet's parameters (gas
 price 1 ugnot per 1,000 gas, 100 ugnot per stored byte, inert code submission), deploying this
 code, sending the setup calls and importing the whole launch catalog on one fresh chain, the
-curated-only launch on a second (round-3 verification, 2026-12-15/16). A fee is spent: the
+curated-only launch on a second (2026-12-15/16). A fee is spent: the
 chain charges the whole fee offered, not the gas used. A deposit is locked: it comes back only if the storage is
 freed, so for a permanent catalog count it as spent.
 
@@ -176,7 +176,9 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 3. Setup calls ([After the realms are live](#after-the-realms-are-live)): through a gnomcp
    session (`gno_session_propose` with your address as master; you approve it once with your
    gnokey), or with gnokey or Adena directly.
-4. Netlify site for onyx ([Netlify](#netlify)), `VITE_NETWORK=onyx`.
+4. Netlify site for onyx ([Netlify](#netlify)), `VITE_NETWORK=onyx` and `VITE_RULES_VERSION=v2`: onyx
+   runs radio/v2 (and catalog, tickets, home v2); without it the site calls v1, which is not in force.
+   After the v3 `Ready` calls: `VITE_RULES_VERSION=v3` and `VITE_RULES_FROM=<at>` ([Updating onyx](#updating-onyx), step 5).
 5. **One test concert, onyx only** (never on mainnet), to try tickets end to end: NFT, service
    fee, door code and check-in. The gnomcp agent key on the `testnet` profile plays the artist:
    1. agent key: `catalog.RegisterArtist("Testnet Band", "A test profile on onyx, not a real artist.")`;
@@ -194,29 +196,32 @@ seeded by an earlier build (a local devnet included): deploy fresh, or restart t
 ### Updating onyx
 
 Onyx runs release 1 with v2 in force, so new code reaches it as a new release of the four rules
-realms. The round-3 verification rehearsed it with v3 (a dry run against onyx, the calls on a
+realms. It was rehearsed with v3 on 2026-12-15/16 (a dry run against onyx, the calls on a
 local chain). Every call is yours (`<key>`) unless said otherwise; `gnokey` is mainnet's
 (`~/.cache/gno-toolchains/mainnet-v1.8.1/gnokey`).
 
 **What onyx runs (read 2026-12-16 on `https://rpc.onyx.testnets.gno.land`):** `radio/v2.PickRules()`
 starts with `1800` (one pick per station every 30 minutes, not an hour), and its data realm, deployed
 first and permanent, has `DELAY = 72 * 3600` (`vm/qeval data.DELAY`: 259200), a guardian replacement of
-2x DELAY and the owner handed over at once (`vm/qfile data/data.gno`): none of this round's `HANDOVER`
-or `Veto`. So build **onyx's v3 from `main` plus commit `1a51f97` only** (picks every 30 minutes),
-**not `e6675c2`** (the mainnet About page's 12 h):
+2x DELAY and the owner handed over at once (`vm/qfile data/data.gno`): none of the new `HANDOVER`
+or `Veto`. So build **onyx's v3 from `mainnet-readiness` (its latest fixes) plus commit `1a51f97` only** (picks
+every 30 minutes), **not `e6675c2`** (the mainnet About page's 12 h). A plain cherry-pick conflicts
+(`docs/FEATURES.md`; `queue.gno`'s message now follows `queueCooldown`): apply 1a51f97's change as
+`f0a86f6..f426564` carries it, without `queue.gno`:
 
 ```sh
-git switch -c onyx-v3 main && git cherry-pick 1a51f97
+git switch -C onyx-v3 mainnet-readiness
+git diff f0a86f6 f426564 -- . ':!gno/r/gnoradio/radio/v1/queue.gno' | git apply --index
+git commit -m "Picks every 30 minutes per station (1a51f97, for onyx)"
 ```
 
-From that branch the realms match onyx (the rules realms call nothing of the data realm that onyx's
-lacks). The app's About page follows `VITE_NETWORK` (`app/src/lib/network.ts` `releaseDelayHours`,
-`About.tsx`): an onyx build says releases "take over only 72 hours after they are all on chain" and
-that the owner replaces the guardian 144 hours after announcing it (onyx's data realm), a mainnet
-build 12 hours and the veto rules. The data realm is never redeployed on onyx; a fresh onyx deploy
-under another namespace would build a data realm from today's source (12 h, `HANDOVER`, `Veto`,
-`Endorse`): change `releaseDelayHours` and the About text with it before building its site. Deploy the
-onyx site from the same branch. `deploy.sh --release` refuses a release whose pick cooldown differs
+From that branch the **realms** match onyx (the rules realms call nothing of the data realm that onyx's
+lacks): only onyx's realms come from `onyx-v3`. Build the onyx **site** from `mainnet-readiness-pick`
+with `VITE_NETWORK=onyx`: its app has every fix and picks every 30 minutes, as onyx does. Its About
+page follows `VITE_NETWORK` (`app/src/lib/network.ts` `releaseDelayHours`): an onyx build says
+releases take over 72 hours after they are all on chain (onyx's data realm), a mainnet build 12
+hours. The data realm is never redeployed on onyx; a fresh onyx deploy under another namespace
+would build a data realm from today's source (12 h): change `releaseDelayHours` before building its site. `deploy.sh --release` refuses a release whose pick cooldown differs
 from the radio in force (it reads `PickRules()` on chain): a v3 from `main` alone (an hour) stops
 there with nothing submitted.
 
@@ -280,8 +285,8 @@ Checked on 2026-10-08 (block 642,481):
 0. **Merge the branch `mainnet-pick-30min` into `main` first** (`git merge mainnet-pick-30min`):
    picks every 30 minutes and the About page's mainnet data realm (12 h releases, 72 h public
    handovers the guardian can veto). Once merged, gnoradio.xyz moves to mainnet and onyx gets its
-   own `onyx.gnoradio.xyz` site, built from the `onyx-v3` branch ([Updating onyx](#updating-onyx):
-   `main` + `1a51f97`, whose About page describes onyx's data realm): pin the onyx site's Netlify
+   own `onyx.gnoradio.xyz` site, built from `mainnet-readiness-pick` with `VITE_NETWORK=onyx` (its
+   realms alone come from `onyx-v3`: [Updating onyx](#updating-onyx)): pin the onyx site's Netlify
    branch to it.
 1. Fund the owner address (the name is registered already), and give about **1 GNOT** to each other
    key that signs: the second (guardian) key signs `GuardianAccept` and the admin key `AcceptAdmin`,
@@ -317,7 +322,8 @@ never touches the other. (One site with a branch context also works, with every 
 scoped per context; it is easier to get wrong.) Both fit the free plan.
 
 Set every variable in the Netlify UI, scope **All** (builds, functions, edge functions): the
-functions read them at run time, and `netlify.toml` must not set them (its values would
+functions read them at run time (`VITE_NETWORK` above all: scoped to Builds only, every function
+throws, `app/src/lib/network.ts` `serverNetwork`), and `netlify.toml` must not set them (its values would
 override the UI's and pin every site to one chain).
 
 | Variable | onyx site | mainnet site |
@@ -353,8 +359,9 @@ answer cross-origin requests), the RPC given to Adena and the gnoweb links
 (`app/src/lib/network.ts`); `VITE_RPC`, `VITE_CHAIN_ID`, `VITE_WALLET_RPC`, `VITE_GNOWEB` and
 `BOT_RPC` override one value each. On mainnet the network badge, the "test GNOT" lines and the
 testnet terms line disappear. A production build without `VITE_NETWORK` (or with another value
-than `dev`, `onyx`, `mainnet`) fails (`app/vite.config.ts`) instead of falling back to onyx, so the
-Netlify functions, deployed by the same build, never run without it either. `npm run check`
+than `dev`, `onyx`, `mainnet`) fails (`app/vite.config.ts`) instead of falling back to onyx. The
+Netlify functions read it at run time, not from the build: scope it to **Builds and Functions**
+(All); without it a function throws rather than read or certify for onyx. `npm run check`
 builds for onyx unless `VITE_NETWORK` says otherwise (its unit tests run without it).
 
 With `VITE_POSTHOG_KEY` set, turn on **"Discard client IP data"** in the PostHog project settings: the

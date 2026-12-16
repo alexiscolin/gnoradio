@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that every GnoRadio track plays: the URL the app plays, fetched the way a browser does.
 
-    check_playable.py [launch] [onyx] [--fix] [--curate DIR] [--rpc URL] [--ns NS] [--out DIR] [--sample N] [--allow-unmeasured]
+    check_playable.py [launch] [onyx] [mainnet] [--fix] [--curate DIR] [--rpc URL] [--ns NS] [--out DIR] [--sample N] [--allow-unmeasured]
     check_playable.py --selftest
 
 Run it before tools/deploy/import.py: it exits 1 while a track is dead, a listed duration is
@@ -11,8 +11,8 @@ a duration listed too long is dead air on the radio, too short cuts the end. --f
 writes each such track's measured duration, rounded down (listed()), into the batches and
 candidates.json; then run it again.
 
-launch reads tools/curate/{import,pointers,albums}_batch.json; onyx reads the catalog realm
-(TracksJSON, ArtistsJSON, AlbumsJSON) over vm/qeval, read-only. Each audio reference is resolved
+launch reads tools/curate/{import,pointers,albums}_batch.json; onyx and mainnet read the catalog realm
+(rpc.onyx.testnets.gno.land, rpc.gno.land, or --rpc; TracksJSON, ArtistsJSON, AlbumsJSON) over vm/qeval, read-only. Each audio reference is resolved
 as app/src/lib/safe.ts mediaURLs does:
   https://…      the URL itself (archive.org);
   ipfs:// ar://  the app's gateways, in order;
@@ -128,6 +128,9 @@ def qeval(rpc, expr):
         raise RuntimeError("qeval %s: %s" % (expr, res.get("Log", "")[:200]))
     out = base64.b64decode(res.get("Data") or b"").decode()
     return json.loads(json.loads(out[1:out.rindex(" string)")]))  # ("…json…" string)
+
+
+RPC = {"onyx": "https://rpc.onyx.testnets.gno.land:443", "mainnet": "https://rpc.gno.land:443"}
 
 
 def load_onyx(rpc, ns):
@@ -637,7 +640,7 @@ def selftest():
     assert size == 1_000_000 + 3828 * 1044 and abs(got - sec(3828)) < 0.01, got
     # a file whose duration cannot be read fails the run, unless --allow-unmeasured says it was checked
     g = globals()
-    saved = g["load_launch"], g["check"]
+    saved = g["load_launch"], g["check"], g["load_onyx"]
     row = {"id": 1, "audio": "https://a/1.mp3", "title": "T", "artist": "A", "artist_key": "a", "duration": 100}
     probed = {"ok": True, "status": 206, "ctype": "audio/mpeg", "host": "a", "why": "", "url": row["audio"]}
     g["load_launch"] = lambda curate: ([dict(row)], [])
@@ -647,16 +650,23 @@ def selftest():
                 g["check"] = lambda rows, client, pause: ({row["audio"]: dict(probed, real=real)}, {})
                 assert main(["launch", "--out", d] + flags) == want, (real, flags, out.getvalue())
         assert "1 files unmeasured" in out.getvalue(), out.getvalue()
+        # the onyx and mainnet sets read their own chain, unless --rpc names one
+        seen = []
+        g["load_onyx"] = lambda rpc, ns: (seen.append(rpc), ([], []))[1]
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            main(["onyx", "mainnet", "--out", d])
+            main(["mainnet", "--rpc", "http://127.0.0.1:46657", "--out", d])
+        assert seen == [RPC["onyx"], "https://rpc.gno.land:443", "http://127.0.0.1:46657"], seen
     finally:
-        g["load_launch"], g["check"] = saved
+        g["load_launch"], g["check"], g["load_onyx"] = saved
     print("selftest ok")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("sets", nargs="*", choices=["launch", "onyx"])
+    ap.add_argument("sets", nargs="*", choices=["launch", "onyx", "mainnet"])
     ap.add_argument("--curate", default=os.path.dirname(os.path.abspath(__file__)))
-    ap.add_argument("--rpc", default="https://rpc.onyx.testnets.gno.land:443")
+    ap.add_argument("--rpc", help="the chain the onyx or mainnet set reads (default: its public RPC)")
     ap.add_argument("--ns", default="nym-alexiscolin000/gnoradio")
     ap.add_argument("--out", default=tempfile.gettempdir(), help="where the CSV reports go (default: the temp folder, never the repo)")
     ap.add_argument("--sample", type=int, default=0, help="files per source whose real duration is measured (0: all)")
@@ -667,7 +677,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.selftest or not a.sets:
         return selftest()
-    loaded = {s: load_launch(a.curate) if s == "launch" else load_onyx(a.rpc, a.ns) for s in a.sets}
+    loaded = {s: load_launch(a.curate) if s == "launch" else load_onyx(a.rpc or RPC[s], a.ns) for s in a.sets}
     res, meta = check([r for rows, _ in loaded.values() for r in rows], os.environ.get("JAMENDO_CLIENT_ID", ""), a.pause)
     bad = 0
     for s, (rows, albums) in loaded.items():

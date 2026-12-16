@@ -292,7 +292,7 @@ func main(cur realm) {
 }
 
 // Gas:
-// 13014203256
+// 13014203883
 
 // Storage:
 // gno.land/r/gnoradio/catalog/v1: 6

@@ -22,7 +22,7 @@ const (
 	cAhead    = "tickets/ahead"    // P(artist)/T(start)/P(event) -> "" (not cancelled)
 	cOwned    = "tickets/owned"    // address -> packed ticket ids held
 	cBuyers   = "tickets/buyers"   // P(event)/address -> tickets bought
-	cAttended = "tickets/attended" // address -> concerts checked in at
+	cAttended = "tickets/attended" // address -> check-ins (tickets checked in)
 	cMeta     = "tickets/meta"     // "n" -> Rec(events, tickets)
 	cConfig   = "tickets/config"   // admin, fee
 	cPresent  = "tickets/present"  // P(ticket) -> Rec(holder, unix time, door code) of its last Present

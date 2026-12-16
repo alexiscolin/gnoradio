@@ -615,7 +615,7 @@ describe("usePlayer library", () => {
   });
 });
 
-describe("usePlayer silence fixes (round 3)", () => {
+describe("usePlayer silences", () => {
   const mounted: (() => void)[] = [];
   afterEach(() => { for (const u of mounted.splice(0)) u(); resetPlayable(); });
   /** listening tunes in to station 0 with an element whose paused/play/pause behave (no sound event unless sent). */
@@ -818,7 +818,7 @@ describe("usePlayer clock samples after a join", () => {
   });
 });
 
-describe("usePlayer round 4", () => {
+describe("usePlayer track changes", () => {
   const mounted: (() => void)[] = [];
   afterEach(() => { for (const u of mounted.splice(0)) u(); resetPlayable(); });
   const long = (): Schedule => { const s = schedule(); return { ...s, entries: s.entries.map((e) => (e.track === 1 ? { ...e, end: T0 + 60 } : { ...e, start: T0 + 60, end: T0 + 1000 })) }; };
@@ -953,7 +953,7 @@ describe("usePlayer round 4", () => {
   });
 });
 
-describe("usePlayer round 5", () => {
+describe("usePlayer stream reloads", () => {
   const mounted: (() => void)[] = [];
   afterEach(() => { for (const u of mounted.splice(0)) u(); resetPlayable(); metaUp = true; stream = ""; loadSchedule.mockReset(); loadSchedule.mockImplementation(() => Promise.resolve(next())); });
   const sets: { el: HTMLMediaElement; v: string }[] = []; // every src any element was given
@@ -984,7 +984,7 @@ describe("usePlayer round 5", () => {
     return { ...r, a, end };
   };
 
-  it("B5 tuning to a station whose Jamendo track has no stream (meta failing) stops the old station's file", async () => {
+  it("tuning to a station whose Jamendo track has no stream (meta failing) stops the old station's file", async () => {
     const two = {
       ...cat,
       byId: new Map([...cat.byId, [9, { id: 9, audio: "jamendo:9", duration: 300 }]] as never),
@@ -1002,7 +1002,7 @@ describe("usePlayer round 5", () => {
     expect(a.paused).toBe(true); // was false: Main's track 1 played on under Latin's name
   });
 
-  it("B6 a file ending in the next entry's warm-up window does not fetch that file a second time", async () => {
+  it("a file ending in the next entry's warm-up window does not fetch that file a second time", async () => {
     const { end } = await listening(); // track 2 airs at T0 + 5: warmed at once
     const warm = () => sets.filter((x) => x.v.includes("/2.mp3")).length;
     expect(warm()).toBe(1);
@@ -1011,7 +1011,7 @@ describe("usePlayer round 5", () => {
     expect(warm()).toBe(1); // was 2: two downloads of one file, Chromium's cache made the second wait 15 s
   });
 
-  it("B7 at the end of an entry, the next one the schedule already read loads before the read answers", async () => {
+  it("at the end of an entry, the next one the schedule already read loads before the read answers", async () => {
     const { a } = await listening();
     loadSchedule.mockImplementation(() => new Promise(() => undefined)); // the RPC is slow from here
     await act(() => vi.advanceTimersByTimeAsync(5000)); // T0 + 5: track 2's second
@@ -1019,7 +1019,7 @@ describe("usePlayer round 5", () => {
     expect(a.paused).toBe(false);
   });
 
-  it("B8 a stream that answered then dropped is reloaded at the chain's second with a backoff, not once only", async () => {
+  it("a stream that answered then dropped is reloaded at the chain's second with a backoff, not once only", async () => {
     next = () => { const s = schedule(); return { ...s, entries: s.entries.map((e) => (e.track === 1 ? { ...e, end: T0 + 60 } : { ...e, start: T0 + 60, end: T0 + 1000 })) }; };
     const { result, a } = await listening();
     act(() => { a.dispatchEvent(new Event("loadedmetadata")); a.dispatchEvent(new Event("playing")); }); // it answered, sound
@@ -1036,7 +1036,7 @@ describe("usePlayer round 5", () => {
     expect(result.current.playing).toBe(true);
   });
 
-  it("B8 a Jamendo stream that drops after answering is reloaded with a fresh signed URL (its meta asked again)", async () => {
+  it("a Jamendo stream that drops after answering is reloaded with a fresh signed URL (its meta asked again)", async () => {
     next = () => { const s = schedule(); return { ...s, entries: s.entries.map((e) => (e.track === 1 ? { ...e, end: T0 + 60 } : { ...e, start: T0 + 60, end: T0 + 1000 })) }; };
     stream = "https://prod-1.storage.jamendo.com/?trackid=9";
     const jam = { ...cat, byId: new Map([[1, { id: 1, audio: "jamendo:9", duration: 300 }], [2, cat.byId.get(2)]] as never) } as unknown as Catalog;
@@ -1058,7 +1058,7 @@ describe("usePlayer round 5", () => {
     expect(loads()).toBe(before + 2);
   });
 
-  it("B8 a file that stalled, then errors on its reload (Chromium gives up a hung request), is reloaded again", async () => {
+  it("a file that stalled, then errors on its reload (Chromium gives up a hung request), is reloaded again", async () => {
     next = () => { const s = schedule(); return { ...s, entries: s.entries.map((e) => (e.track === 1 ? { ...e, end: T0 + 120 } : { ...e, start: T0 + 120, end: T0 + 1000 })) }; };
     const { result, a } = await listening();
     const loads = () => sets.filter((x) => x.el === a && x.v.includes("/1.mp3")).length;
@@ -1071,7 +1071,7 @@ describe("usePlayer round 5", () => {
     expect(result.current.playing).toBe(true);
   });
 
-  it("B8 with the RPC down, the schedule already read plays on: the next entry at its second", async () => {
+  it("with the RPC down, the schedule already read plays on: the next entry at its second", async () => {
     const { a, end } = await listening();
     next = () => { throw new Error("Failed to fetch"); };
     act(() => { end(); }); // track 1 ends at T0 + 0.1, the read fails, and every one after it

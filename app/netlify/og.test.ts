@@ -5,6 +5,9 @@ import og, { composition, cover, dims, render } from "./functions/og.mjs";
 import { REALMS } from "../src/lib/realms";
 import { WALLET, chain } from "./testing";
 
+// netlify/ reads the site's network at run time and has no fallback (network.ts serverNetwork).
+beforeEach(() => { vi.stubEnv("VITE_NETWORK", "onyx"); });
+
 const PNG = readFileSync(new URL("../public/og.png", import.meta.url));
 const TRACK = { id: 12, title: "Night Drive", artistName: "Ana", cover: "ipfs://bafycover", audio: "ipfs://bafy" };
 const WORLD: Record<string, unknown> = {

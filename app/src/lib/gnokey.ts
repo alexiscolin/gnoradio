@@ -46,7 +46,14 @@ const HEAVY: Readonly<Record<string, number>> = {
   UpdatePlaylist: 60_000_000,
   ...(CONCERTS ? { TransferTicket: 50_000_000, CancelEvent: 40_000_000 } : {}),
   HideOwn: 40_000_000,
-  // radio.HideOwnTrack: the hide plus the track's Refresh, 32.8M on a v1.8.1 chain (round 5, 3,855 tracks): ~2x.
+  // radio.RefreshArtist refreshes 50 of an artist's tracks a call: right after the artist is hidden or restored
+  // every one of them changes on every station, 244M in the radio z_gas_refreshartist50 filetests (5,000
+  // tracks; 227M at 20,000) plus ~20M a chain adds (Refresh: 9.3M there, 29.2M on the devnet): ~1.9x.
+  // Only the no-simulation paths pay this whole ask: the gnokey command (and a session, which a moderator, the
+  // one who refreshes after a hide, never holds). Adena gets no gas from the app (gno.ts sign: DoContract) and
+  // sizes the fee from its own simulation, so a 1-track batch there costs what it burns.
+  RefreshArtist: 500_000_000,
+  // radio.HideOwnTrack: the hide plus the track's Refresh, 32.8M on a v1.8.1 chain (3,855 tracks): ~2x.
   HideOwnTrack: 70_000_000,
   // The full gas-wanted is charged, so small calls get tight limits (measured on the v1 devnet,
   // global chain test 2026-10-08): a paid ticket 30M, a vault withdrawal 7.5M, the fee 8.9M, the goal 11.7M.
